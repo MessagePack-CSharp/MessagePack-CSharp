@@ -177,7 +177,13 @@ public static partial class MessagePackSerializer
         // out of its await foreach, or a size/truncation check throws) must still hand the read back, or the
         // reader's next ReadAsync fails with "reading is already in progress": the finally advances through the
         // messages already yielded, so the rest stays for the next reader.
+        // The read is handed back in two ways. A consumer that leaves the enumeration, or a cancellation, gets the rest
+        // back unexamined, so the next read returns it at once. Data the stream itself refuses (refused: bytes that
+        // are no message, a message over the cap, a stream that ends inside one) is examined to the end, as
+        // DeserializeAsync does: handed back unexamined, a caller that caught the exception and enumerated again was
+        // given the same bytes at once, forever (`01 c1` on an idle pipe: 214,000 exceptions a second).
         var reading = false;
+        var refused = false;
         var consumed = 0L;
         ReadOnlySequence<byte> buffer = default;
         try
@@ -205,9 +211,23 @@ public static partial class MessagePackSerializer
                         cancellationToken.ThrowIfCancellationRequested();
                         T value = default!;
                         var state = new DeserializeState(options.MaxDepth, tail.Length); // every message its own state
-                        var length = tail.IsSingleSegment
-                            ? DeserializeSpanCore(ref value, tail.FirstSpan, options, ref state)
-                            : DeserializeSequenceCore(ref value, in tail, options, ref state);
+                        long length;
+                        try
+                        {
+                            length = tail.IsSingleSegment
+                                ? DeserializeSpanCore(ref value, tail.FirstSpan, options, ref state)
+                                : DeserializeSequenceCore(ref value, in tail, options, ref state);
+                        }
+                        catch
+                        {
+                            // the scan path below consumes a message whose parse throws, so the enumeration that
+                            // follows starts at the next one; here the message stayed, and with the reader completed
+                            // every later read returned it again (`01 a161 05` read as int: the 05 came out of an open
+                            // pipe and never out of a closed one)
+                            reading = false;
+                            pipeReader.AdvanceTo(EndOfFailedValue(in tail), buffer.End);
+                            throw;
+                        }
                         position += length;
                         tail = tail.Slice(length); // from the tail, not the buffer start: the segments behind us are not walked again
                         consumed = position;
@@ -224,12 +244,19 @@ public static partial class MessagePackSerializer
                 // every time, messages x segments in a large many-segment buffer: 4 MiB of one-byte messages in 4 KB
                 // segments took 2.4 seconds)
                 var rest = buffer;
-                while (finder.TryFindEnd(buffer))
+                while (true)
                 {
+                    refused = true; // the scan throws on bytes that are no MessagePack
+                    if (!finder.TryFindEnd(buffer))
+                    {
+                        break;
+                    }
+                    refused = false;
                     cancellationToken.ThrowIfCancellationRequested();
                     var messageEnd = finder.Consumed;
                     if (messageEnd - batchStart > maxMessageSize)
                     {
+                        refused = true;
                         MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(messageEnd - batchStart, maxMessageSize);
                     }
 
@@ -253,6 +280,7 @@ public static partial class MessagePackSerializer
                     yield return value;
                 }
 
+                // from here to the next read, everything that throws is the stream refusing its data
                 if (finder.MinimumMessageSize - batchStart > maxMessageSize)
                 {
                     MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(finder.MinimumMessageSize - batchStart, maxMessageSize);
@@ -269,6 +297,7 @@ public static partial class MessagePackSerializer
                     MessagePackSerializationException.ThrowAsyncMessageTruncated();
                 }
 
+                refused = false;
                 reading = false;
                 pipeReader.AdvanceTo(rest.Start, buffer.End);
                 finder.Rebase(batchStart);
@@ -278,9 +307,30 @@ public static partial class MessagePackSerializer
         {
             if (reading)
             {
-                pipeReader.AdvanceTo(buffer.GetPosition(consumed));
+                var position = buffer.GetPosition(consumed);
+                pipeReader.AdvanceTo(position, refused ? buffer.End : position);
             }
         }
+    }
+
+    // Where the value at the start of `tail` ends, for a value whose parse threw on the completed-reader path, which
+    // has no boundary of its own (the parser finds each one as it reads). A value the scanner can walk is consumed
+    // with its failure, as the scan path consumes it; bytes it cannot walk either (no MessagePack, or the stream ends
+    // inside the value) stay where they are, and the parse error is the one reported.
+    static SequencePosition EndOfFailedValue(in ReadOnlySequence<byte> tail)
+    {
+        try
+        {
+            var scanner = new MessageBoundaryFinder(null);
+            if (scanner.TryFindEnd(in tail))
+            {
+                return tail.GetPosition(scanner.Consumed);
+            }
+        }
+        catch
+        {
+        }
+        return tail.Start;
     }
 
     /// <summary>
@@ -318,8 +368,9 @@ public static partial class MessagePackSerializer
         var state = new DeserializeState(options.MaxDepth, 0);
         var produced = 0L;
         // the same early-exit guard as DeserializeMessagesAsync: a broken-out enumeration leaves the read
-        // advanced through the elements already yielded
+        // advanced through the elements already yielded, unexamined, and data the stream refuses is examined to the end
         var reading = false;
+        var refused = false;
         var consumed = 0L;
         ReadOnlySequence<byte> buffer = default;
         try
@@ -344,13 +395,25 @@ public static partial class MessagePackSerializer
                         cancellationToken.ThrowIfCancellationRequested();
                         if (position >= buffer.Length)
                         {
+                            refused = true;
                             MessagePackSerializationException.ThrowAsyncArrayTruncated(count, produced);
                         }
                         T value = default!;
                         state.Reset(options.MaxDepth, tail.Length);
-                        var length = tail.IsSingleSegment
-                            ? DeserializeSpanCore(ref value, tail.FirstSpan, options, ref state)
-                            : DeserializeSequenceCore(ref value, in tail, options, ref state);
+                        long length;
+                        try
+                        {
+                            length = tail.IsSingleSegment
+                                ? DeserializeSpanCore(ref value, tail.FirstSpan, options, ref state)
+                                : DeserializeSequenceCore(ref value, in tail, options, ref state);
+                        }
+                        catch
+                        {
+                            // as the scan path below does: the element whose parse throws is consumed with its failure
+                            reading = false;
+                            pipeReader.AdvanceTo(EndOfFailedValue(in tail), buffer.End);
+                            throw;
+                        }
                         position += length;
                         tail = tail.Slice(length); // from the tail, not the buffer start: the segments behind us are not walked again
                         produced++;
@@ -364,12 +427,19 @@ public static partial class MessagePackSerializer
 
                 var batchStart = 0L;
                 var rest = buffer; // see DeserializeMessagesAsync: elements are sliced off the start of what is left
-                while (produced < count && finder.TryFindEnd(buffer))
+                while (produced < count)
                 {
+                    refused = true; // the scan throws on bytes that are no MessagePack
+                    if (!finder.TryFindEnd(buffer))
+                    {
+                        break;
+                    }
+                    refused = false;
                     cancellationToken.ThrowIfCancellationRequested();
                     var elementEnd = finder.Consumed;
                     if (elementEnd - batchStart > maxMessageSize)
                     {
+                        refused = true;
                         MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(elementEnd - batchStart, maxMessageSize);
                     }
 
@@ -400,6 +470,8 @@ public static partial class MessagePackSerializer
                     yield break;
                 }
 
+                // from here to the next read, everything that throws is the stream refusing its data
+                refused = true;
                 if (finder.MinimumMessageSize - batchStart > maxMessageSize)
                 {
                     MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(finder.MinimumMessageSize - batchStart, maxMessageSize);
@@ -414,6 +486,7 @@ public static partial class MessagePackSerializer
                     MessagePackSerializationException.ThrowAsyncMessageTruncated();
                 }
 
+                refused = false;
                 reading = false;
                 pipeReader.AdvanceTo(rest.Start, buffer.End);
                 finder.Rebase(batchStart);
@@ -423,7 +496,8 @@ public static partial class MessagePackSerializer
         {
             if (reading)
             {
-                pipeReader.AdvanceTo(buffer.GetPosition(consumed));
+                var position = buffer.GetPosition(consumed);
+                pipeReader.AdvanceTo(position, refused ? buffer.End : position);
             }
         }
     }

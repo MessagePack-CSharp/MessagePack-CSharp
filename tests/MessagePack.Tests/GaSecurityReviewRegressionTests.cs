@@ -187,6 +187,253 @@ public class GaSecurityReviewRegressionTests
         Assert.Equal([1, 2, 3], V4.Deserialize<List<int>>([0x93, 1, 2, 3]));
         Assert.Equal(grows, V4.Deserialize<List<int>>(V4.Serialize(grows)));
     }
+
+    // ---- A6: the message and element streams handed refused data back as if nobody had looked at it ----
+    // A caller that catches the exception and enumerates again is how a stream skips a message it cannot use, and on an
+    // open pipe it worked: the scan path consumes the message whose parse throws. The completed-reader path did not
+    // (`01 a161 05` read as int: the 05 came out of an open pipe and never out of a closed one, 194,000 exceptions a
+    // second), and bytes the stream refuses before it has a boundary (no MessagePack, a message over the cap, a stream
+    // that ends inside one) were handed back unexamined, so the next read returned them at once (`01 c1` on an idle
+    // pipe: 214,000 exceptions a second).
+
+    static async Task<(List<T> Values, int Exceptions)> EnumerateAgainAfterEachException<T>(PipeReader reader, int attempts)
+    {
+        var values = new List<T>();
+        var exceptions = 0;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            try
+            {
+                await foreach (var value in V4.DeserializeMessagesAsync<T>(reader))
+                {
+                    values.Add(value);
+                }
+                break;
+            }
+            catch (MessagePackSerializationException)
+            {
+                exceptions++;
+            }
+        }
+        return (values, exceptions);
+    }
+
+    [Theory]
+    [InlineData(false)] // one segment: the span core
+    [InlineData(true)] // a segment per byte: the sequence core
+    public async Task MessageStream_CompletedReader_ConsumesTheMessageWhoseParseThrows(bool segmented)
+    {
+        byte[] bytes = [0x01, 0xA1, 0x61, 0x05]; // 1, "a", 5 read as int
+        var reader = PipeReader.Create(segmented ? OneBytePerSegment(bytes) : new ReadOnlySequence<byte>(bytes));
+        var (values, exceptions) = await EnumerateAgainAfterEachException<int>(reader, attempts: 5);
+        Assert.Equal([1, 5], values);
+        Assert.Equal(1, exceptions);
+
+        // the same bytes out of a pipe that is still open, where it always worked
+        var pipe = new Pipe();
+        await pipe.Writer.WriteAsync(bytes);
+        var open = new List<int>();
+        var enumerator = V4.DeserializeMessagesAsync<int>(pipe.Reader).GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        open.Add(enumerator.Current);
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () => await enumerator.MoveNextAsync());
+        await enumerator.DisposeAsync();
+        enumerator = V4.DeserializeMessagesAsync<int>(pipe.Reader).GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        open.Add(enumerator.Current);
+        await enumerator.DisposeAsync();
+        Assert.Equal(values, open);
+    }
+
+    [Fact]
+    public async Task MessageStream_BytesThatAreNoMessage_AreExamined_SoTheNextReadWaitsForNewData()
+    {
+        var pipe = new Pipe();
+        var reader = new RecordingPipeReader(pipe.Reader);
+        await pipe.Writer.WriteAsync(new byte[] { 0x01, 0xC1 }); // 1, then the code that is never used
+
+        var enumerator = V4.DeserializeMessagesAsync<int>(reader).GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal(1, enumerator.Current);
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () => await enumerator.MoveNextAsync());
+        await enumerator.DisposeAsync();
+        Assert.Equal(1, reader.ConsumedBytes); // the 1 that was yielded, not the byte that was refused
+        Assert.True(reader.ExaminedEverything);
+
+        // enumerating again waits for the pipe instead of throwing on the same byte at once
+        enumerator = V4.DeserializeMessagesAsync<int>(reader).GetAsyncEnumerator();
+        var next = enumerator.MoveNextAsync();
+        Assert.False(next.IsCompleted);
+        await pipe.Writer.WriteAsync(new byte[] { 0x05 });
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () => await next); // the byte is still there, and still no message
+        await enumerator.DisposeAsync();
+        Assert.True(reader.ExaminedEverything);
+    }
+
+    [Fact]
+    public async Task MessageStream_ConsumerThatLeaves_GetsTheRestBackUnexamined()
+    {
+        var pipe = new Pipe();
+        var reader = new RecordingPipeReader(pipe.Reader);
+        await pipe.Writer.WriteAsync(new byte[] { 0x01, 0x02, 0x03 });
+
+        await foreach (var value in V4.DeserializeMessagesAsync<int>(reader))
+        {
+            Assert.Equal(1, value);
+            break;
+        }
+        Assert.Equal(1, reader.ConsumedBytes);
+        Assert.False(reader.ExaminedEverything); // the next reader is given 02 03 at once
+
+        var enumerator = V4.DeserializeMessagesAsync<int>(reader).GetAsyncEnumerator();
+        var next = enumerator.MoveNextAsync();
+        Assert.True(next.IsCompleted);
+        Assert.True(await next);
+        Assert.Equal(2, enumerator.Current);
+        await enumerator.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task MessageStream_OverTheCap_IsExamined()
+    {
+        var pipe = new Pipe();
+        var reader = new RecordingPipeReader(pipe.Reader);
+        // 1, then a bin32 that claims 1 MiB against a 1 KiB cap
+        await pipe.Writer.WriteAsync(new byte[] { 0x01, 0xC6, 0x00, 0x10, 0x00, 0x00, 0xFF });
+        var options = V4Options.Default with { MaxBufferedMessageSize = 1024 };
+
+        var enumerator = V4.DeserializeMessagesAsync<object?>(reader, options).GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () => await enumerator.MoveNextAsync());
+        await enumerator.DisposeAsync();
+        Assert.Equal(1, reader.ConsumedBytes);
+        Assert.True(reader.ExaminedEverything);
+    }
+
+    [Fact]
+    public async Task MessageStream_OverASeekableStream_HandsTheRefusedBytesBackToIt()
+    {
+        // the Stream overload reads through a pipe of its own and gives a seekable stream what it did not consume;
+        // that holds for bytes the message stream examined and refused, too
+        var stream = new NonExposableMemoryStream([0x01, 0xC1, 0x05]);
+        var values = new List<int>();
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () =>
+        {
+            await foreach (var value in V4.DeserializeMessagesAsync<int>(stream))
+            {
+                values.Add(value);
+            }
+        });
+        Assert.Equal([1], values);
+        Assert.Equal(1, stream.Position);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ElementStream_CompletedReader_ConsumesTheElementWhoseParseThrows(bool segmented)
+    {
+        byte[] bytes = [0x93, 0x01, 0xA1, 0x61, 0x05, 0x07]; // [1, "a", 5] read as int[], then a 7 that is not the array's
+        var pipe = new Pipe();
+        if (segmented)
+        {
+            foreach (var value in bytes)
+            {
+                pipe.Writer.GetSpan(4096)[0] = value;
+                pipe.Writer.Advance(1);
+            }
+            await pipe.Writer.FlushAsync();
+        }
+        else
+        {
+            await pipe.Writer.WriteAsync(bytes);
+        }
+        await pipe.Writer.CompleteAsync();
+
+        var values = new List<int>();
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () =>
+        {
+            await foreach (var value in V4.DeserializeElementsAsync<int>(pipe.Reader))
+            {
+                values.Add(value);
+            }
+        });
+        Assert.Equal([1], values);
+        // what the scan path leaves behind on an open pipe: the failed element is gone, what follows it is not
+        Assert.True(pipe.Reader.TryRead(out var rest));
+        Assert.Equal(new byte[] { 0x05, 0x07 }, rest.Buffer.ToArray());
+        pipe.Reader.AdvanceTo(rest.Buffer.End);
+    }
+
+    static ReadOnlySequence<byte> OneBytePerSegment(byte[] bytes)
+    {
+        var first = new GaSegment(bytes.AsMemory(0, 1), 0);
+        var last = first;
+        for (var i = 1; i < bytes.Length; i++)
+        {
+            last = last.Append(bytes.AsMemory(i, 1));
+        }
+        return new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+    }
+
+    sealed class GaSegment : ReadOnlySequenceSegment<byte>
+    {
+        public GaSegment(ReadOnlyMemory<byte> memory, long runningIndex)
+        {
+            Memory = memory;
+            RunningIndex = runningIndex;
+        }
+
+        public GaSegment Append(ReadOnlyMemory<byte> memory)
+        {
+            var next = new GaSegment(memory, RunningIndex + Memory.Length);
+            Next = next;
+            return next;
+        }
+    }
+
+    // a MemoryStream whose buffer cannot be taken, so the async entries read it through a pipe like any other stream
+    sealed class NonExposableMemoryStream(byte[] bytes) : MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: false);
+
+    // what the last AdvanceTo said about the last buffer handed out
+    sealed class RecordingPipeReader(PipeReader inner) : PipeReader
+    {
+        ReadOnlySequence<byte> buffer;
+
+        public long ConsumedBytes { get; private set; }
+
+        public bool ExaminedEverything { get; private set; }
+
+        public override async ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default)
+        {
+            var result = await inner.ReadAsync(cancellationToken);
+            buffer = result.Buffer;
+            return result;
+        }
+
+        public override bool TryRead(out ReadResult result)
+        {
+            if (!inner.TryRead(out result))
+            {
+                return false;
+            }
+            buffer = result.Buffer;
+            return true;
+        }
+
+        public override void AdvanceTo(SequencePosition consumed) => AdvanceTo(consumed, consumed);
+
+        public override void AdvanceTo(SequencePosition consumed, SequencePosition examined)
+        {
+            ConsumedBytes = buffer.Slice(buffer.Start, consumed).Length;
+            ExaminedEverything = buffer.Slice(buffer.Start, examined).Length == buffer.Length;
+            inner.AdvanceTo(consumed, examined);
+        }
+
+        public override void CancelPendingRead() => inner.CancelPendingRead();
+
+        public override void Complete(Exception? exception = null) => inner.Complete(exception);
+    }
 }
 
 public enum GaByteColor : byte

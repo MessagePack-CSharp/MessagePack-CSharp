@@ -419,18 +419,20 @@ public static partial class MessagePackSerializer
     {
         ArgumentNullException.ThrowIfNull(options);
         var pipeReader = PipeReader.Create(stream, StreamReaderOptions);
+        var ended = false;
         try
         {
             await foreach (var value in DeserializeMessagesAsync<T>(pipeReader, options, cancellationToken).ConfigureAwait(false))
             {
                 yield return value;
             }
+            ended = true;
         }
         finally
         {
             // a broken-out enumeration leaves the next messages buffered in the pipe: hand them back like the
             // single-value overload before Complete discards them
-            HandBackReadAhead(stream, pipeReader, options, wholeStreamIsOneMessage: false);
+            HandBackReadAhead(stream, pipeReader, options, wholeStreamIsOneMessage: false, examinedBytesToo: !ended);
             await pipeReader.CompleteAsync().ConfigureAwait(false);
         }
     }
@@ -439,13 +441,28 @@ public static partial class MessagePackSerializer
     // buffers is that over-read, so hand it back before Complete discards it. Same contract as the sync overload,
     // including its envelope carve-out (with a MessageProcessor the envelope owns the whole message). TryRead never
     // touches the stream, it only exposes already-buffered bytes.
-    static void HandBackReadAhead(Stream stream, PipeReader pipeReader, MessagePackSerializerOptions options, bool wholeStreamIsOneMessage = true)
+    static void HandBackReadAhead(Stream stream, PipeReader pipeReader, MessagePackSerializerOptions options, bool wholeStreamIsOneMessage = true, bool examinedBytesToo = false)
     {
         // the single-value overloads keep the envelope carve-out; the message and element streams consume exactly
         // at message boundaries whatever the processor (the finder walks envelopes and container frames alike), so
         // whatever the pipe still buffers is the next messages' bytes and goes back to the stream
-        if (stream.CanSeek && (options.MessageProcessor == null || !wholeStreamIsOneMessage) && pipeReader.TryRead(out var trailing))
+        if (stream.CanSeek && (options.MessageProcessor == null || !wholeStreamIsOneMessage))
         {
+            if (!pipeReader.TryRead(out var trailing))
+            {
+                // TryRead has nothing to show for bytes that were all examined, which is how a message or element
+                // stream hands back data it refused (and all there is when nothing is buffered). A canceled read
+                // returns what is buffered whatever was examined, and the reader is completed right after this.
+                if (!examinedBytesToo)
+                {
+                    return;
+                }
+                pipeReader.CancelPendingRead();
+                if (!pipeReader.TryRead(out trailing))
+                {
+                    return;
+                }
+            }
             var unread = trailing.Buffer.Length;
             pipeReader.AdvanceTo(trailing.Buffer.End);
             if (unread > 0)
@@ -468,18 +485,20 @@ public static partial class MessagePackSerializer
     {
         ArgumentNullException.ThrowIfNull(options);
         var pipeReader = PipeReader.Create(stream, StreamReaderOptions);
+        var ended = false;
         try
         {
             await foreach (var value in DeserializeElementsAsync<T>(pipeReader, options, cancellationToken).ConfigureAwait(false))
             {
                 yield return value;
             }
+            ended = true;
         }
         finally
         {
             // the array's contract is that bytes after it stay unconsumed; on a seekable stream that means the
             // pipe's read-ahead (and, after a broken-out enumeration, the remaining elements) goes back to the stream
-            HandBackReadAhead(stream, pipeReader, options, wholeStreamIsOneMessage: false);
+            HandBackReadAhead(stream, pipeReader, options, wholeStreamIsOneMessage: false, examinedBytesToo: !ended);
             await pipeReader.CompleteAsync().ConfigureAwait(false);
         }
     }
