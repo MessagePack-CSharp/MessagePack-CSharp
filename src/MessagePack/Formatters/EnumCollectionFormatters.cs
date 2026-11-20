@@ -281,8 +281,16 @@ public sealed class EnumListFormatter<TWriteBuffer, TReadBuffer, TEnum, TUnderly
 
         // ReadArrayHeader validates the claimed count against BytesRemaining.
         var count = buffer.ReadArrayHeader(ref state);
-        var result = value ?? new List<TEnum>(count);
-        CollectionsMarshal.SetCount(result, count);
+        var result = value;
+        if (result == null)
+        {
+            result = new List<TEnum>(count);
+            CollectionsMarshal.SetCount(result, count); // a new backing array: nothing but zeros behind the count
+        }
+        else
+        {
+            ListPopulate.SetCount(result, count); // the grown range starts from zero, not from the list's earlier contents
+        }
         EnumElementCodec.Read(ref buffer, MemoryMarshal.Cast<TEnum, TUnderlying>(CollectionsMarshal.AsSpan(result)));
         value = result;
     }

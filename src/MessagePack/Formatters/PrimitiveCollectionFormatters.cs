@@ -104,11 +104,37 @@ internal sealed class PrimitiveListFormatter<TWriteBuffer, TReadBuffer, T, TCode
 
         // ReadArrayHeader validates the claimed count against BytesRemaining.
         var count = buffer.ReadArrayHeader(ref state);
-        var result = value ?? new List<T>(count);
-        CollectionsMarshal.SetCount(result, count);
-        var span = CollectionsMarshal.AsSpan(result);
-        default(TCodec).ReadElements(ref buffer, span);
+        var result = value;
+        if (result == null)
+        {
+            result = new List<T>(count);
+            CollectionsMarshal.SetCount(result, count); // a new backing array: nothing but zeros behind the count
+        }
+        else
+        {
+            ListPopulate.SetCount(result, count);
+        }
+        default(TCodec).ReadElements(ref buffer, CollectionsMarshal.AsSpan(result));
         value = result;
+    }
+}
+
+static class ListPopulate
+{
+    // The count of a caller's list, for a codec that then reads into its span. SetCount re-exposes whatever the
+    // backing array still holds past the old Count (Clear and RemoveRange leave value-type elements in place). The
+    // codec overwrites every element when it succeeds, but a read that fails part way left the list at the declared
+    // count over those earlier contents: a pooled object's List<long> showed the eight values of the previous message
+    // again after a payload of `98 c1`. The grown range starts from zero, as it does in ListFormatter.
+    public static void SetCount<T>(List<T> list, int count)
+        where T : struct
+    {
+        var previousCount = list.Count;
+        CollectionsMarshal.SetCount(list, count);
+        if (count > previousCount)
+        {
+            CollectionsMarshal.AsSpan(list).Slice(previousCount).Clear();
+        }
     }
 }
 #endif
