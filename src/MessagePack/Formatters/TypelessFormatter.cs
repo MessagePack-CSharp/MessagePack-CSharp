@@ -41,6 +41,7 @@ public sealed partial class TypelessFormatter<TWriteBuffer, TReadBuffer> : IMess
 
     readonly TypeKeyHashTable<TypelessSerializer> serializersByType = new(); // TypeKeyHashTable: the serializer's add-only Type-keyed cache (open addressing, copy-on-write adds, lock-free reads), see TypeKeyTableBenchmark
     readonly ConcurrentDictionary<string, TypelessSerializer> serializersByName = new();
+    int cachedTypeNameCount; // the entries of serializersByName, counted here: see CreateSerializerForName
     readonly TypelessTypeLoader typeLoader;
     readonly bool omitAssemblyVersion;
     readonly PrimitiveObjectFormatter<TWriteBuffer, TReadBuffer> primitiveFallback = new();
@@ -240,6 +241,11 @@ public sealed partial class TypelessFormatter<TWriteBuffer, TReadBuffer> : IMess
     // process included) use one stable spelling per type, so the cap only ever bites a
     // spelling flood - which falls back to re-resolving per message: the attacker pays the
     // parse, nothing accumulates.
+    // A full cache stays full for the life of the resolver, so what a spelling that is not in it costs from then on
+    // is the cost of every later value written that way, a legitimate writer's included: the entries are counted in
+    // cachedTypeNameCount, never asked of ConcurrentDictionary.Count, which takes every lock of the table (one
+    // 18 KB message of 1024 spellings made each such read 143 times slower and serialized the readers:
+    // 85,000,000 reads a second on 8 threads became 62,000).
     const int MaxCachedTypeNameCount = 1024;
 
     // ... and on the length of each one: AllowedTypes accepts any assembly suffix (", " + whatever the payload likes) on a
@@ -286,9 +292,15 @@ public sealed partial class TypelessFormatter<TWriteBuffer, TReadBuffer> : IMess
         }
 
         var serializer = GetSerializerByType(type);
-        if (typeName.Length <= MaxCachedTypeNameLength && serializersByName.Count < MaxCachedTypeNameCount)
+        if (typeName.Length <= MaxCachedTypeNameLength && Volatile.Read(ref cachedTypeNameCount) < MaxCachedTypeNameCount)
         {
-            serializersByName.TryAdd(typeName, serializer); // the payload spelling may differ from our own
+            // the slot is taken before the add and given back when the add does not happen (the cap was reached
+            // meanwhile, or another thread cached this spelling first), so concurrent misses cannot overshoot the cap
+            if (Interlocked.Increment(ref cachedTypeNameCount) > MaxCachedTypeNameCount
+                || !serializersByName.TryAdd(typeName, serializer)) // the payload spelling may differ from our own
+            {
+                Interlocked.Decrement(ref cachedTypeNameCount);
+            }
         }
         return serializer;
     }
