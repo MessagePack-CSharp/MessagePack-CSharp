@@ -28,7 +28,11 @@ jobs:
         ./src/MessagePack.Unity/package.json
       tag: ${{ inputs.tag }}
       dry-run: ${{ inputs.dry-run }}
-      push-tag: true
+      # the tag is not pushed here, before anything has been built or tested: create-release creates it on this
+      # commit once every job in between has passed (and leaves a tag that is already there alone). Pushed here,
+      # a run whose tests failed left the public tag on a commit that never became a release (4.0.0-rc.1: the tag
+      # had to be deleted by hand and created again on the fix)
+      push-tag: false
 
   # for dotnet. Build nuget package
   build-dotnet:
