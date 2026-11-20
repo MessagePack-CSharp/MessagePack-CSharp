@@ -510,7 +510,7 @@ static class Lz4FrameWalker
 
     public static bool TryFindEnd(in ReadOnlySequence<byte> buffer, ref long position, out long length)
     {
-        var reader = new FrameHeaderReader(in buffer);
+        var reader = new FrameHeaderReader(in buffer, OffsetOf(position));
         Span<byte> scratch = stackalloc byte[4];
         long offset;
         bool blockChecksum;
@@ -629,12 +629,43 @@ ref struct FrameHeaderReader
     long segmentStart;
     SequencePosition next;
 
-    public FrameHeaderReader(in ReadOnlySequence<byte> buffer)
+    // from: the offset of the first read, where a resumed walk stopped. The reader starts on the segment that holds
+    // it instead of reaching it from the first one, a TryGet for every segment in front: the walk position saved the
+    // headers already seen, not the way back to them, so every read of a message cost its buffered segments once
+    // more (60 MB of empty skippable frames arriving 64 bytes at a time, 15,000 segments: 84 seconds). A walk stops
+    // where the read before ran out of bytes, which is in the last segment unless this read began a new one, and
+    // that one is reached directly. Otherwise the segments' links are followed, which is still one step for each
+    // segment in front but touches nothing of it except its index.
+    public FrameHeaderReader(in ReadOnlySequence<byte> buffer, long from)
     {
         this.buffer = buffer;
         segment = default;
         segmentStart = 0;
         next = buffer.Start;
+        if (from <= 0 || from >= buffer.Length || buffer.IsSingleSegment
+            || !System.Runtime.InteropServices.SequenceMarshal.TryGetReadOnlySequenceSegment(buffer, out var first, out var firstIndex, out var last, out var lastIndex))
+        {
+            return;
+        }
+
+        var origin = first.RunningIndex + firstIndex; // offset 0 in the segments' own count
+        var target = origin + from;
+        var current = last;
+        if (target < last.RunningIndex)
+        {
+            current = first;
+            while (current != last && current.Next is { } following && following.RunningIndex <= target)
+            {
+                current = following;
+            }
+        }
+        if (current == first || (current != last && current.Next == null))
+        {
+            return; // in the first segment, or a chain that does not reach its end: read from the start as before
+        }
+        segment = current == last ? current.Memory.Span.Slice(0, lastIndex) : current.Memory.Span;
+        segmentStart = current.RunningIndex - origin;
+        next = current == last ? default : new SequencePosition(current.Next, 0);
     }
 
     // false when the sequence ends before offset + destination.Length

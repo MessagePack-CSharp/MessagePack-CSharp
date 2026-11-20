@@ -12,8 +12,8 @@ using V4Options = MessagePack.MessagePackSerializerOptions;
 namespace MessagePack.Tests;
 
 // Regression tests for the security review before 4.0.0 (2026-11-13). Every case was reproduced against the library
-// before its fix; the numbers quoted are the ones observed then. The frame walkers' part is in Lz4FrameTests /
-// ZstandardFrameTests (BoundaryWalk_ReachesItsResumePointWithoutVisitingTheSegmentsInFront).
+// before its fix; the numbers quoted are the ones observed then. The frame walkers' part is in
+// FrameWalkerDifferentialTests (Walkers_ReachTheirResumePointWithoutVisitingTheSegmentsInFront).
 public class GaSecurityReviewRegressionTests
 {
     // ---- A2: the typeless name cache asked ConcurrentDictionary for its Count on every miss ----

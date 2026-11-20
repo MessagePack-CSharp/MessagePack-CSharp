@@ -473,6 +473,145 @@ public class FrameWalkerDifferentialTests
         }
     }
 
+    // ---- the way to the resume point ----
+    // The walk position saved the headers already seen, not the way back to them: every read of a message reached its
+    // resume offset from the first segment, a TryGet and a span for each segment in front, so a message cost its
+    // buffered segments once more on every read (60 MB of empty skippable frames arriving 64 bytes at a time, 15,000
+    // pipe segments: 84 seconds for either walker). The reader starts on the segment that holds the offset.
+
+    static (MessagePackMessageProcessor Processor, byte[] Frame) WalkerUnderTest(string walker) => walker == "lz4"
+        ? (V4Options.Default.WithLz4Frame().MessageProcessor!, [0x04, 0x22, 0x4D, 0x18, 0x60, 0x40, 0x00, 0x01, 0x00, 0x00, 0x80, 0x2A, 0x00, 0x00, 0x00, 0x00]) // header, one stored 1-byte block, end mark
+        : (V4Options.Default.WithZstandardFrame(3).MessageProcessor!, [0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x00, 0x01, 0x00, 0x00]); // magic, single-segment descriptor, content size 0, one last empty raw block
+
+    static byte[] SkippablePrefixThenFrame(int skippableFrames, byte[] frame)
+    {
+        var bytes = new List<byte>();
+        for (var i = 0; i < skippableFrames; i++)
+        {
+            bytes.AddRange(Skippable(0));
+        }
+        bytes.AddRange(frame);
+        return [.. bytes];
+    }
+
+    [Theory]
+    [InlineData("lz4")]
+    [InlineData("zstd")]
+    public void Walkers_ReachTheirResumePointWithoutVisitingTheSegmentsInFront(string walker)
+    {
+        var (processor, frame) = WalkerUnderTest(walker);
+        var all = SkippablePrefixThenFrame(4_000, frame);
+        // 60-byte segments under 8-byte frames: a walk mostly stops a few bytes short of the end of the segment that
+        // was last, so when the next one arrives its resume point is in the one before the last
+        const int segmentSize = 60;
+        var spans = new System.Runtime.CompilerServices.StrongBox<int>();
+        var segments = new List<Segment>();
+        for (var offset = 0; offset < all.Length; offset += segmentSize)
+        {
+            var memory = new CountingMemory(all, offset, Math.Min(segmentSize, all.Length - offset), spans).Memory;
+            segments.Add(segments.Count == 0 ? new Segment(memory) : segments[^1].Append(memory));
+        }
+
+        // a segment a read: the cost of every read is the segment it stopped in and what arrived, not the message so far
+        long position = 0;
+        long flatPosition = 0;
+        for (var count = 1; count < segments.Count; count++)
+        {
+            var buffer = new ReadOnlySequence<byte>(segments[0], 0, segments[count - 1], segments[count - 1].Memory.Length);
+            Assert.False(processor.TryFindMessageEnd(in buffer, ref position, out var lowerBound));
+            Assert.False(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all, 0, (int)buffer.Length), ref flatPosition, out var flatLowerBound));
+            Assert.Equal(flatPosition, position);
+            Assert.Equal(flatLowerBound, lowerBound);
+        }
+        var whole = new ReadOnlySequence<byte>(segments[0], 0, segments[^1], segments[^1].Memory.Length);
+        Assert.True(processor.TryFindMessageEnd(in whole, ref position, out var length));
+        Assert.Equal(all.Length, length);
+        // from the first segment on every read this was 143,379 spans for these 534 segments
+        Assert.True(spans.Value <= 4 * segments.Count, $"{spans.Value} segment spans taken for {segments.Count} segments, a segment a read");
+
+        // 16 bytes a read: the resume point is in the last segment except when the read began a new one
+        spans.Value = 0;
+        position = 0;
+        var reads = 0;
+        for (var delivered = 16; delivered < all.Length; delivered += 16)
+        {
+            var last = (delivered - 1) / segmentSize;
+            var buffer = new ReadOnlySequence<byte>(segments[0], 0, segments[last], delivered - last * segmentSize);
+            Assert.False(processor.TryFindMessageEnd(in buffer, ref position, out _));
+            Assert.True(delivered - WalkOffset(position) <= 8);
+            reads++;
+        }
+        Assert.True(processor.TryFindMessageEnd(in whole, ref position, out length));
+        Assert.Equal(all.Length, length);
+        Assert.True(spans.Value <= 3 * reads, $"{spans.Value} segment spans taken in {reads} reads of 16 bytes");
+    }
+
+    [Theory]
+    [InlineData("lz4")]
+    [InlineData("zstd")]
+    public void Walkers_ResumeTheSameWay_OverASliceOfALongerSequence(string walker)
+    {
+        // what the message streams hand the walker from the second message on: a buffer that starts inside a segment
+        // whose own index is not zero, with empty segments in it, cut anywhere. The resumed walk over it must say what
+        // the resumed walk over the same bytes in one array says, at every cut.
+        var (processor, frame) = WalkerUnderTest(walker);
+        var message = SkippablePrefixThenFrame(300, frame);
+        var random = new Random(20261120);
+        foreach (var segmentSize in new[] { 1, 5, 7, 8, 9, 64, 1_000 })
+        {
+            var front = 3 + random.Next(40); // bytes of an earlier message in front
+            var bytes = new byte[front + message.Length + 32];
+            random.NextBytes(bytes);
+            message.CopyTo(bytes, front);
+
+            // segments of the size, an empty one after every third, linked over the whole array
+            var first = new Segment(bytes.AsMemory(0, Math.Min(segmentSize, bytes.Length)));
+            var last = first;
+            var index = 0;
+            for (var offset = first.Memory.Length; offset < bytes.Length; offset += segmentSize)
+            {
+                if (++index % 3 == 0)
+                {
+                    last = last.Append(ReadOnlyMemory<byte>.Empty);
+                }
+                last = last.Append(bytes.AsMemory(offset, Math.Min(segmentSize, bytes.Length - offset)));
+            }
+            var everything = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
+
+            long position = 0;
+            long flatPosition = 0;
+            for (var cut = 0; cut <= message.Length + 32; cut += 1 + random.Next(Math.Max(1, segmentSize)))
+            {
+                var buffer = everything.Slice(front, cut);
+                var found = processor.TryFindMessageEnd(in buffer, ref position, out var length);
+                var flatFound = processor.TryFindMessageEnd(new ReadOnlySequence<byte>(bytes, front, cut), ref flatPosition, out var flatLength);
+                Assert.True(found == flatFound && length == flatLength && position == flatPosition,
+                    $"segments of {segmentSize}, cut {cut}: ({found}, {length}, {WalkOffset(position)}) against ({flatFound}, {flatLength}, {WalkOffset(flatPosition)}) in one array");
+                Assert.Equal(cut >= message.Length, found);
+            }
+        }
+    }
+
+    // a segment's memory that counts the spans taken of it
+    sealed class CountingMemory(byte[] bytes, int start, int length, System.Runtime.CompilerServices.StrongBox<int> spans) : MemoryManager<byte>
+    {
+        public override Span<byte> GetSpan()
+        {
+            spans.Value++;
+            return bytes.AsSpan(start, length);
+        }
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin()
+        {
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
+
     static ReadOnlySequence<byte> Segmented(byte[] bytes, int length, int segmentSize)
     {
         if (segmentSize >= length)
