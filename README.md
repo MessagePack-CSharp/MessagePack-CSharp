@@ -84,6 +84,48 @@ Values as small as a primitive measure the serializer's own setup cost. The meas
 | Nerdbank.MessagePack | 47.620 ns | - |
 | System.Text.Json | 47.825 ns | - |
 
+### Whole documents
+
+For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). Every row holds the same data and reads back its own output. Mean time in μs; the last row is the geometric mean of the ratio to v4 (array).
+
+#### Serialize
+
+| Document | **v4 (array/default)** | v4 (map) | Nerdbank (array) | **Nerdbank (map/default)** | System.Text.Json |
+|---|---:|---:|---:|---:|---:|
+| apache_builds | 23.4 | 23.6 | 37.7 | 46.2 | 106.5 |
+| canada | 319.4 | 325.4 | 414.4 | 412.6 | 8,392.8 |
+| citm_catalog | 79.3 | 100.2 | 185.4 | 290.6 | 666.9 |
+| github_events | 9.2 | 11.5 | 16.5 | 22.1 | 37.7 |
+| gsoc-2018 | 578.2 | 620.9 | 755.5 | 848.7 | 2,625.7 |
+| instruments | 7.0 | 12.5 | 34.8 | 60.2 | 128.8 |
+| marine_ik | 440.1 | 459.7 | 699.4 | 757.6 | 7,376.2 |
+| mesh | 84.8 | 86.4 | 105.1 | 103.7 | 2,071.0 |
+| numbers | 6.6 | 6.6 | 7.8 | 7.9 | 601.3 |
+| random | 162.8 | 177.9 | 249.9 | 314.3 | 884.1 |
+| twitter | 102.6 | 135.1 | 195.6 | 286.2 | 586.2 |
+| update-center | 197.8 | 218.8 | 284.5 | 344.7 | 623.5 |
+| geometric mean | 1.00x | 1.15x | 1.70x | 2.08x | 10.20x |
+
+#### Deserialize
+
+| Document | **v4 (array/default)** | v4 (map) | Nerdbank (array) | **Nerdbank (map/default)** | System.Text.Json |
+|---|---:|---:|---:|---:|---:|
+| apache_builds | 72.9 | 76.7 | 86.1 | 113.8 | 144.6 |
+| canada | 1,756.9 | 1,756.1 | 1,982.4 | 1,987.7 | 10,993.0 |
+| citm_catalog | 184.6 | 227.6 | 361.6 | 674.4 | 1,519.4 |
+| github_events | 24.7 | 29.5 | 35.8 | 59.1 | 78.8 |
+| gsoc-2018 | 985.7 | 1,014.2 | 1,078.0 | 1,365.6 | 3,186.7 |
+| instruments | 23.2 | 40.6 | 53.7 | 147.9 | 182.5 |
+| marine_ik | 1,075.7 | 1,100.3 | 1,855.7 | 2,814.8 | 9,284.0 |
+| mesh | 184.3 | 186.0 | 324.8 | 330.3 | 2,200.7 |
+| numbers | 4.4 | 4.4 | 29.0 | 28.4 | 473.5 |
+| random | 330.9 | 379.1 | 448.8 | 704.9 | 1,493.2 |
+| twitter | 235.3 | 307.2 | 339.3 | 563.5 | 1,023.2 |
+| update-center | 373.4 | 435.9 | 524.5 | 818.2 | 1,047.4 |
+| geometric mean | 1.00x | 1.14x | 1.69x | 2.45x | 6.44x |
+
+`numbers` is a bare `double[]`, which has no array or map form, so its two columns per library are the same measurement.
+
 ## Quick Start
 
 ```bash
