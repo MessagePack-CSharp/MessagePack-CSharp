@@ -6,24 +6,30 @@ using PolyType;
 using PolyType.Abstractions;
 using RedoxData;
 
-// The CAPCOM RE:Dox serializer benchmark (github.com/CAPCOM-TD-OSS/REDox) on msgpack: its twelve
-// simdjson-data documents and POCO graphs (RedoxModels.cs), serialized and deserialized whole, one
-// row per library per direction per dataset. RE:Dox measures JSON libraries (and its own msgpack
-// side in map form); this port measures the positional [Key] contract of
-//   V4           this repo's source-generated formatters (MessagePack.MessagePackSerializer.Default)
-//   V3           MessagePack-CSharp 3.1.8, StandardResolver (the dynamic Emit resolvers: v3's default on .NET)
-//   V3SourceGen  MessagePack-CSharp 3.1.8, its real generated resolver over the V3GeneratedModels twins
-//   Nerdbank     Nerdbank.MessagePack 1.4.82, PolyType source-generated shapes (RedoxWitness)
-// on the same object graph: System.Text.Json loads each document once, V4/V3/Nerdbank serialize that
-// instance, V3SourceGen serializes its twin materialized from the oracle payload. Every row
-// deserializes its own serialized payload.
+// The CAPCOM RE:Dox serializer benchmark (github.com/CAPCOM-TD-OSS/REDox) across wire contracts: its
+// twelve simdjson-data documents and POCO graphs, serialized and deserialized whole, one row per
+// library and contract per direction per dataset:
+//   V4Array         this repo's source-generated formatters, positional [Key] contract (RedoxModels.cs)
+//   V4Map           the same, [MessagePackObject(keyAsPropertyName: true)] twins (RedoxModels.Map.cs)
+//   NerdbankArray   Nerdbank.MessagePack 1.4.82, PolyType source-generated shapes, [Key] contract
+//   NerdbankMap     the same over the twins with no [Key]: its default property-name map contract,
+//                   SerializeDefaultValues = Always pinned (also the library default; every row must
+//                   emit every member, see AnswerMapBenchmark)
+//   SystemTextJson  System.Text.Json, default options (reflection metadata, UTF-8 bytes in and out)
+// on the same data: System.Text.Json loads each document once into the array graph and once into the
+// map twin graph, and every row deserializes its own serialized payload (the JSON row its own minified
+// output, not the original file, whose whitespace would be charged to it otherwise). numbers.json binds
+// a bare double[]: it has no contract, so its Array and Map rows are the same measurement twice.
 //
-// Setup is the correctness gate, per dataset: V4 bytes == v3 dynamic bytes == v3 source-gen bytes
-// (byte identity: same positional contract), and each library's deserialized graph re-serialized by
-// V4 is byte-identical to the V4 payload (field-by-field equality via the oracle wire). Nerdbank's
-// wire is allowed to differ (it is reported when it does).
+// Setup is the correctness gate, per dataset: the two graphs re-serialize to identical JSON (the twins
+// hold the same data); V4 bytes == MessagePack-CSharp 3.1.8 bytes in both contracts (v3's dynamic
+// resolvers as the wire oracle - an oracle only, v3 has no row here since round 2); and each row's
+// deserialized graph re-serialized by V4 is byte-identical to the V4 payload of its contract
+// (field-by-field equality via the oracle wire). Nerdbank's wire is allowed to differ (it is reported
+// when it does).
 //
-// MEASURED (Ryzen AI 9 HX 470, .NET 11 rc1, ShortRun x 10 iterations, --no-disasm --join; µs/op,
+// MEASURED round 1 (Ryzen AI 9 HX 470, .NET 11 rc1, ShortRun x 10 iterations, --no-disasm --join; µs/op.
+// ARRAY contract only, with the v3 rows this file carried until round 2 - 16c09059 has that lineup;
 // columns V4 | v3 dynamic | v3 source-gen | Nerdbank; allocations equal across libraries except where noted):
 //                  ---------- Serialize ----------   --------- Deserialize ---------
 //   apache_builds    20.6 |   42.0 |   46.6 |   33.6     72.7 |  101.5 |  107.6 |   90.1
@@ -47,6 +53,48 @@ using RedoxData;
 // 1,690 KB / 442 KB payload, V4 sizes it from the walk. Nerdbank's wire matched the oracle byte-for-byte
 // on 11 documents; apache_builds differs in content at equal length (its {} member classes).
 //
+// MEASURED round 2 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm --join; different
+// machine from round 1, compare ratios). The lineup above; µs/op,
+// columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json:
+//                  -------------- Serialize --------------   ------------- Deserialize -------------
+//   apache_builds    23.4 |  23.6 |  37.7 |  46.2 |  106.5     72.9 |  76.7 |  86.1 | 113.8 |  144.6
+//   canada          319.4 | 325.4 | 414.4 | 412.6 |   8393     1757 |  1756 |  1982 |  1988 |  10993
+//   citm_catalog     79.3 | 100.2 | 185.4 | 290.6 |  666.9    184.6 | 227.6 | 361.6 | 674.4 |   1519
+//   github_events     9.2 |  11.5 |  16.5 |  22.1 |   37.7     24.7 |  29.5 |  35.8 |  59.1 |   78.8
+//   gsoc-2018       578.2 | 620.9 | 755.5 | 848.7 |   2626    985.7 |  1014 |  1078 |  1366 |   3187
+//   instruments       7.0 |  12.5 |  34.8 |  60.2 |  128.8     23.2 |  40.6 |  53.7 | 147.9 |  182.5
+//   marine_ik       440.1 | 459.7 | 699.4 | 757.6 |   7376     1076 |  1100 |  1856 |  2815 |   9284
+//   mesh             84.8 |  86.4 | 105.1 | 103.7 |   2071    184.3 | 186.0 | 324.8 | 330.3 |   2201
+//   numbers           6.6 |   6.6 |   7.8 |   7.9 |  601.3      4.4 |   4.4 |  29.0 |  28.4 |  473.5
+//   random          162.8 | 177.9 | 249.9 | 314.3 |  884.1    330.9 | 379.1 | 448.8 | 704.9 |   1493
+//   twitter         102.6 | 135.1 | 195.6 | 286.2 |  586.2    235.3 | 307.2 | 339.3 | 563.5 |   1023
+//   update-center   197.8 | 218.8 | 284.5 | 344.7 |  623.5    373.4 | 435.9 | 524.5 | 818.2 |   1047
+//   geomean ratio    1.00 |  1.15 |  1.70 |  2.08 |  10.20     1.00 |  1.14 |  1.69 |  2.45 |   6.44
+// (canada and gsoc-2018 are from a second run of those two datasets: the full run's gsoc-2018 V4 array
+// serialize cell read 686.6 at 3.8% standard error, which put the map row ahead of it; the re-run did
+// not reproduce that. Every other cell is under 2% standard error, except numbers deserialize V4 at 2.2% / 2.7%.)
+// V4 array is fastest on all 24 cells, and V4 MAP is ahead of Nerdbank ARRAY on all 24 as well. The
+// map tax tracks how much of the document is member names: V4 pays 0-7% on the number-array and
+// long-string documents (canada, mesh, marine_ik, gsoc-2018, apache_builds) and 23-79% on the
+// small-object ones (citm_catalog, twitter, instruments); Nerdbank's map over its own array is 1.2x
+// serialize / 1.5x deserialize in geomean and peaks on the same documents (instruments 1.7x / 2.8x,
+// citm_catalog 1.6x / 1.9x). System.Text.Json is 2-8x behind V4 array on the object documents
+// (instruments serialize: 18x) and, on the float documents (canada, marine_ik, mesh, numbers), 17-92x
+// on serialize and 6-109x on deserialize (double formatting and parsing, by the look of where it
+// concentrates; not profiled).
+// Payload bytes (V4 array | V4 map | JSON; Nerdbank's are the same lengths in both contracts):
+//   apache_builds 70,743 | 84,082 | 94,833        canada 1,057,058 | 1,057,119 | 2,090,234
+//   citm_catalog 113,364 | 344,167 | 505,710      github_events 40,271 | 52,107 | 59,052
+//   gsoc-2018 2,843,530 | 2,985,098 | 3,088,920   instruments 9,357 | 84,565 | 108,318
+//   marine_ik 1,690,549 | 1,854,442 | 1,834,185   mesh 442,330 | 442,433 | 642,697
+//   numbers 90,012 | 90,012 | 150,121             random 269,030 | 380,054 | 688,430
+//   twitter 221,308 | 407,428 | 580,248           update-center 356,376 | 500,382 | 579,833
+// Nerdbank's map wire is byte-identical to V4's (and the oracle's) on all twelve documents.
+// Allocations: serialize is the payload for every msgpack row except Nerdbank on marine_ik (2,316 /
+// 2,476 KB vs V4's 1,651 / 1,811) and mesh (595 vs 432 KB), as in round 1; deserialize is the graph,
+// identical across the four msgpack rows; System.Text.Json allocates 3-4x the graph on the float
+// documents (canada 8,735 vs 2,620 KB) and the JSON payload plus a few percent on serialize.
+//
 // Data: sandbox/DisassembleBenchmark/redox-data/*.json (gitignored; fetch-redox-data.ps1 downloads the
 // pinned simdjson-data revision RE:Dox uses), overridable with REDOX_DATA_DIR.
 //
@@ -55,57 +103,75 @@ using RedoxData;
 //   dotnet run -c Release -- --filter *RedoxBenchmark* --no-disasm --join   (the table; --iterations=N widens ShortRun)
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [CategoriesColumn]
-[GenericTypeArguments(typeof(ApacheBuilds), typeof(ApacheBuilds.Root), typeof(V3GeneratedModels.Redox.ApacheBuilds.Root))]
-[GenericTypeArguments(typeof(Canada), typeof(Canada.Root), typeof(V3GeneratedModels.Redox.Canada.Root))]
-[GenericTypeArguments(typeof(CitmCatalog), typeof(CitmCatalog.Root), typeof(V3GeneratedModels.Redox.CitmCatalog.Root))]
-[GenericTypeArguments(typeof(GitHubEvents), typeof(GitHubEvents.GitHubEvent[]), typeof(V3GeneratedModels.Redox.GitHubEvents.GitHubEvent[]))]
-[GenericTypeArguments(typeof(Gsoc2018), typeof(Dictionary<int, Gsoc2018.GsocProject>), typeof(Dictionary<int, V3GeneratedModels.Redox.Gsoc2018.GsocProject>))]
-[GenericTypeArguments(typeof(Instruments), typeof(Instruments.Root), typeof(V3GeneratedModels.Redox.Instruments.Root))]
-[GenericTypeArguments(typeof(MarineIk), typeof(MarineIk.Root), typeof(V3GeneratedModels.Redox.MarineIk.Root))]
-[GenericTypeArguments(typeof(Mesh), typeof(Mesh.Root), typeof(V3GeneratedModels.Redox.Mesh.Root))]
+[GenericTypeArguments(typeof(ApacheBuilds), typeof(ApacheBuilds.Root), typeof(RedoxMapData.ApacheBuilds.Root))]
+[GenericTypeArguments(typeof(Canada), typeof(Canada.Root), typeof(RedoxMapData.Canada.Root))]
+[GenericTypeArguments(typeof(CitmCatalog), typeof(CitmCatalog.Root), typeof(RedoxMapData.CitmCatalog.Root))]
+[GenericTypeArguments(typeof(GitHubEvents), typeof(GitHubEvents.GitHubEvent[]), typeof(RedoxMapData.GitHubEvents.GitHubEvent[]))]
+[GenericTypeArguments(typeof(Gsoc2018), typeof(Dictionary<int, Gsoc2018.GsocProject>), typeof(Dictionary<int, RedoxMapData.Gsoc2018.GsocProject>))]
+[GenericTypeArguments(typeof(Instruments), typeof(Instruments.Root), typeof(RedoxMapData.Instruments.Root))]
+[GenericTypeArguments(typeof(MarineIk), typeof(MarineIk.Root), typeof(RedoxMapData.MarineIk.Root))]
+[GenericTypeArguments(typeof(Mesh), typeof(Mesh.Root), typeof(RedoxMapData.Mesh.Root))]
 [GenericTypeArguments(typeof(Numbers), typeof(double[]), typeof(double[]))]
-[GenericTypeArguments(typeof(RedoxData.Random), typeof(RedoxData.Random.Root), typeof(V3GeneratedModels.Redox.Random.Root))]
-[GenericTypeArguments(typeof(Twitter), typeof(Twitter.Root), typeof(V3GeneratedModels.Redox.Twitter.Root))]
-[GenericTypeArguments(typeof(UpdateCenter), typeof(UpdateCenter.Root), typeof(V3GeneratedModels.Redox.UpdateCenter.Root))]
-public class RedoxBenchmark<TDataset, TRoot, TRootV3>
+[GenericTypeArguments(typeof(RedoxData.Random), typeof(RedoxData.Random.Root), typeof(RedoxMapData.Random.Root))]
+[GenericTypeArguments(typeof(Twitter), typeof(Twitter.Root), typeof(RedoxMapData.Twitter.Root))]
+[GenericTypeArguments(typeof(UpdateCenter), typeof(UpdateCenter.Root), typeof(RedoxMapData.UpdateCenter.Root))]
+public class RedoxBenchmark<TDataset, TRoot, TRootMap>
     where TDataset : IRedoxDataset
 {
     static readonly ITypeShapeProvider nbProvider = TypeShapeResolver.Resolve<double[], RedoxWitness>().Provider;
-    static readonly V3::MessagePack.MessagePackSerializerOptions v3SourceGen = V3GeneratedModels.V3SourceGen.Options;
+    static readonly ITypeShapeProvider nbMapProvider = TypeShapeResolver.Resolve<double[], RedoxMapData.RedoxMapWitness>().Provider;
 
     readonly Nerdbank.MessagePack.MessagePackSerializer nb = new();
+    readonly Nerdbank.MessagePack.MessagePackSerializer nbMap = new() { SerializeDefaultValues = Nerdbank.MessagePack.SerializeDefaultValuesPolicy.Always };
     readonly ITypeShape<TRoot> nbShape = (ITypeShape<TRoot>)(nbProvider.GetTypeShape(typeof(TRoot))
         ?? throw new InvalidOperationException($"RedoxWitness has no shape for {typeof(TRoot)}"));
+    readonly ITypeShape<TRootMap> nbMapShape = (ITypeShape<TRootMap>)(nbMapProvider.GetTypeShape(typeof(TRootMap))
+        ?? throw new InvalidOperationException($"RedoxMapWitness has no shape for {typeof(TRootMap)}"));
 
     TRoot root = default!;
-    TRootV3 rootV3 = default!;
+    TRootMap rootMap = default!;
     byte[] v4Payload = default!;
+    byte[] v4MapPayload = default!;
     byte[] nbPayload = default!;
+    byte[] nbMapPayload = default!;
+    byte[] jsonPayload = default!;
 
     public string Dataset => TDataset.FileName;
     public int V4PayloadLength => v4Payload.Length;
+    public int V4MapPayloadLength => v4MapPayload.Length;
     public int NerdbankPayloadLength => nbPayload.Length;
+    public int NerdbankMapPayloadLength => nbMapPayload.Length;
+    public int JsonPayloadLength => jsonPayload.Length;
 
     [GlobalSetup]
     public void Setup()
     {
         var json = File.ReadAllBytes(RedoxDataFiles.Locate(TDataset.FileName));
         root = JsonSerializer.Deserialize<TRoot>(json) ?? throw new InvalidOperationException($"{TDataset.FileName}: System.Text.Json produced null");
+        rootMap = JsonSerializer.Deserialize<TRootMap>(json) ?? throw new InvalidOperationException($"{TDataset.FileName}: System.Text.Json produced null (map twin)");
+
+        // the two graphs hold the same data: they re-serialize to the same JSON
+        jsonPayload = JsonSerializer.SerializeToUtf8Bytes(root);
+        if (!JsonSerializer.SerializeToUtf8Bytes(rootMap).AsSpan().SequenceEqual(jsonPayload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): the map twin graph differs from the array graph");
 
         v4Payload = MessagePack.MessagePackSerializer.Serialize(root);
         var v3Payload = V3::MessagePack.MessagePackSerializer.Serialize(root);
-        if (!v3Payload.AsSpan().SequenceEqual(v4Payload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): V4 bytes ({v4Payload.Length}) != MessagePack-CSharp oracle ({v3Payload.Length})");
+        if (!v3Payload.AsSpan().SequenceEqual(v4Payload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): V4 array bytes ({v4Payload.Length}) != MessagePack-CSharp oracle ({v3Payload.Length})");
 
-        // the source-gen twin roundtrips the oracle payload through v3's GENERATED resolver
-        rootV3 = V3::MessagePack.MessagePackSerializer.Deserialize<TRootV3>(v4Payload, v3SourceGen);
-        if (!V3::MessagePack.MessagePackSerializer.Serialize(rootV3, v3SourceGen).AsSpan().SequenceEqual(v4Payload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): MessagePack-CSharp source-gen twin roundtrip");
+        v4MapPayload = MessagePack.MessagePackSerializer.Serialize(rootMap);
+        var v3MapPayload = V3::MessagePack.MessagePackSerializer.Serialize(rootMap);
+        if (!v3MapPayload.AsSpan().SequenceEqual(v4MapPayload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): V4 map bytes ({v4MapPayload.Length}) != MessagePack-CSharp oracle ({v3MapPayload.Length})");
 
         nbPayload = nb.Serialize(root, nbShape);
-        if (!nbPayload.AsSpan().SequenceEqual(v4Payload)) Console.WriteLine($"// note ({TDataset.FileName}): Nerdbank wire differs from the oracle ({nbPayload.Length} B vs {v4Payload.Length} B)");
+        if (!nbPayload.AsSpan().SequenceEqual(v4Payload)) Console.WriteLine($"// note ({TDataset.FileName}): Nerdbank array wire differs from the oracle ({nbPayload.Length} B vs {v4Payload.Length} B)");
+        nbMapPayload = nbMap.Serialize(rootMap, nbMapShape);
+        if (!nbMapPayload.AsSpan().SequenceEqual(v4MapPayload)) Console.WriteLine($"// note ({TDataset.FileName}): Nerdbank map wire differs from the oracle ({nbMapPayload.Length} B vs {v4MapPayload.Length} B)");
 
-        VerifyRoundtrip(MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload), "V4");
-        VerifyRoundtrip(V3::MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload), "MessagePack-CSharp");
-        VerifyRoundtrip(nb.Deserialize(nbPayload, nbShape), "Nerdbank");
+        VerifyRoundtrip(MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload), "V4 array");
+        VerifyRoundtrip(nb.Deserialize(nbPayload, nbShape), "Nerdbank array");
+        VerifyRoundtrip(JsonSerializer.Deserialize<TRoot>(jsonPayload), "System.Text.Json");
+        VerifyMapRoundtrip(MessagePack.MessagePackSerializer.Deserialize<TRootMap>(v4MapPayload), "V4 map");
+        VerifyMapRoundtrip(nbMap.Deserialize(nbMapPayload, nbMapShape), "Nerdbank map");
     }
 
     void VerifyRoundtrip(TRoot? back, string label)
@@ -115,29 +181,41 @@ public class RedoxBenchmark<TDataset, TRoot, TRootV3>
         if (!MessagePack.MessagePackSerializer.Serialize(back).AsSpan().SequenceEqual(v4Payload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): {label} roundtrip");
     }
 
+    void VerifyMapRoundtrip(TRootMap? back, string label)
+    {
+        if (back is null) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): {label} deserialized null");
+        if (!MessagePack.MessagePackSerializer.Serialize(back).AsSpan().SequenceEqual(v4MapPayload)) throw new InvalidOperationException($"verify failed ({TDataset.FileName}): {label} roundtrip");
+    }
+
     [BenchmarkCategory("Serialize"), Benchmark(Baseline = true)]
-    public byte[] SerializeV4() => MessagePack.MessagePackSerializer.Serialize(root);
+    public byte[] SerializeV4Array() => MessagePack.MessagePackSerializer.Serialize(root);
 
     [BenchmarkCategory("Serialize"), Benchmark]
-    public byte[] SerializeV3() => V3::MessagePack.MessagePackSerializer.Serialize(root);
+    public byte[] SerializeV4Map() => MessagePack.MessagePackSerializer.Serialize(rootMap);
 
     [BenchmarkCategory("Serialize"), Benchmark]
-    public byte[] SerializeV3SourceGen() => V3::MessagePack.MessagePackSerializer.Serialize(rootV3, v3SourceGen);
+    public byte[] SerializeNerdbankArray() => nb.Serialize(root, nbShape);
 
     [BenchmarkCategory("Serialize"), Benchmark]
-    public byte[] SerializeNerdbank() => nb.Serialize(root, nbShape);
+    public byte[] SerializeNerdbankMap() => nbMap.Serialize(rootMap, nbMapShape);
+
+    [BenchmarkCategory("Serialize"), Benchmark]
+    public byte[] SerializeSystemTextJson() => JsonSerializer.SerializeToUtf8Bytes(root);
 
     [BenchmarkCategory("Deserialize"), Benchmark(Baseline = true)]
-    public TRoot DeserializeV4() => MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload)!;
+    public TRoot DeserializeV4Array() => MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload)!;
 
     [BenchmarkCategory("Deserialize"), Benchmark]
-    public TRoot DeserializeV3() => V3::MessagePack.MessagePackSerializer.Deserialize<TRoot>(v4Payload);
+    public TRootMap DeserializeV4Map() => MessagePack.MessagePackSerializer.Deserialize<TRootMap>(v4MapPayload)!;
 
     [BenchmarkCategory("Deserialize"), Benchmark]
-    public TRootV3 DeserializeV3SourceGen() => V3::MessagePack.MessagePackSerializer.Deserialize<TRootV3>(v4Payload, v3SourceGen);
+    public TRoot DeserializeNerdbankArray() => nb.Deserialize(nbPayload, nbShape)!;
 
     [BenchmarkCategory("Deserialize"), Benchmark]
-    public TRoot DeserializeNerdbank() => nb.Deserialize(nbPayload, nbShape)!;
+    public TRootMap DeserializeNerdbankMap() => nbMap.Deserialize(nbMapPayload, nbMapShape)!;
+
+    [BenchmarkCategory("Deserialize"), Benchmark]
+    public TRoot DeserializeSystemTextJson() => JsonSerializer.Deserialize<TRoot>(jsonPayload)!;
 }
 
 /// <summary>Finds the RE:Dox documents: REDOX_DATA_DIR, else a redox-data folder in this directory or any parent.</summary>
@@ -167,29 +245,30 @@ public static class RedoxCheck
 {
     public static bool RunAll()
     {
+        Console.WriteLine($"   {"",-20} {"v4 array",11} {"v4 map",11} {"nb array",11} {"nb map",11} {"json",11}   (payload bytes)");
         var ok = true;
-        ok &= Run(new RedoxBenchmark<ApacheBuilds, ApacheBuilds.Root, V3GeneratedModels.Redox.ApacheBuilds.Root>());
-        ok &= Run(new RedoxBenchmark<Canada, Canada.Root, V3GeneratedModels.Redox.Canada.Root>());
-        ok &= Run(new RedoxBenchmark<CitmCatalog, CitmCatalog.Root, V3GeneratedModels.Redox.CitmCatalog.Root>());
-        ok &= Run(new RedoxBenchmark<GitHubEvents, GitHubEvents.GitHubEvent[], V3GeneratedModels.Redox.GitHubEvents.GitHubEvent[]>());
-        ok &= Run(new RedoxBenchmark<Gsoc2018, Dictionary<int, Gsoc2018.GsocProject>, Dictionary<int, V3GeneratedModels.Redox.Gsoc2018.GsocProject>>());
-        ok &= Run(new RedoxBenchmark<Instruments, Instruments.Root, V3GeneratedModels.Redox.Instruments.Root>());
-        ok &= Run(new RedoxBenchmark<MarineIk, MarineIk.Root, V3GeneratedModels.Redox.MarineIk.Root>());
-        ok &= Run(new RedoxBenchmark<Mesh, Mesh.Root, V3GeneratedModels.Redox.Mesh.Root>());
+        ok &= Run(new RedoxBenchmark<ApacheBuilds, ApacheBuilds.Root, RedoxMapData.ApacheBuilds.Root>());
+        ok &= Run(new RedoxBenchmark<Canada, Canada.Root, RedoxMapData.Canada.Root>());
+        ok &= Run(new RedoxBenchmark<CitmCatalog, CitmCatalog.Root, RedoxMapData.CitmCatalog.Root>());
+        ok &= Run(new RedoxBenchmark<GitHubEvents, GitHubEvents.GitHubEvent[], RedoxMapData.GitHubEvents.GitHubEvent[]>());
+        ok &= Run(new RedoxBenchmark<Gsoc2018, Dictionary<int, Gsoc2018.GsocProject>, Dictionary<int, RedoxMapData.Gsoc2018.GsocProject>>());
+        ok &= Run(new RedoxBenchmark<Instruments, Instruments.Root, RedoxMapData.Instruments.Root>());
+        ok &= Run(new RedoxBenchmark<MarineIk, MarineIk.Root, RedoxMapData.MarineIk.Root>());
+        ok &= Run(new RedoxBenchmark<Mesh, Mesh.Root, RedoxMapData.Mesh.Root>());
         ok &= Run(new RedoxBenchmark<Numbers, double[], double[]>());
-        ok &= Run(new RedoxBenchmark<RedoxData.Random, RedoxData.Random.Root, V3GeneratedModels.Redox.Random.Root>());
-        ok &= Run(new RedoxBenchmark<Twitter, Twitter.Root, V3GeneratedModels.Redox.Twitter.Root>());
-        ok &= Run(new RedoxBenchmark<UpdateCenter, UpdateCenter.Root, V3GeneratedModels.Redox.UpdateCenter.Root>());
+        ok &= Run(new RedoxBenchmark<RedoxData.Random, RedoxData.Random.Root, RedoxMapData.Random.Root>());
+        ok &= Run(new RedoxBenchmark<Twitter, Twitter.Root, RedoxMapData.Twitter.Root>());
+        ok &= Run(new RedoxBenchmark<UpdateCenter, UpdateCenter.Root, RedoxMapData.UpdateCenter.Root>());
         return ok;
     }
 
-    static bool Run<TDataset, TRoot, TRootV3>(RedoxBenchmark<TDataset, TRoot, TRootV3> b)
+    static bool Run<TDataset, TRoot, TRootMap>(RedoxBenchmark<TDataset, TRoot, TRootMap> b)
         where TDataset : IRedoxDataset
     {
         try
         {
             b.Setup();
-            Console.WriteLine($"OK {b.Dataset,-20} msgpack {b.V4PayloadLength,9:N0} B (Nerdbank {b.NerdbankPayloadLength,9:N0} B)");
+            Console.WriteLine($"OK {b.Dataset,-20} {b.V4PayloadLength,11:N0} {b.V4MapPayloadLength,11:N0} {b.NerdbankPayloadLength,11:N0} {b.NerdbankMapPayloadLength,11:N0} {b.JsonPayloadLength,11:N0}");
             return true;
         }
         catch (Exception ex)

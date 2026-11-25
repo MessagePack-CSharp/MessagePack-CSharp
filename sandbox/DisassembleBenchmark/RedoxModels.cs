@@ -12,7 +12,7 @@ extern alias V3;
 // JsonPropertyName), so the data every library serializes is identical by construction.
 //
 // Generated from the RE:Dox sources by a one-shot awk pass (scratch, not kept); regenerate by hand if RE:Dox
-// changes its models. The v3 source-generated twins live in V3GeneratedModels/RedoxModels.cs.
+// changes its models. The map-form twins (property-name keys) live in RedoxModels.Map.cs.
 
 #pragma warning disable IDE1006 // naming matches the JSON documents
 
