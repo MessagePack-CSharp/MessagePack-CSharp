@@ -47,6 +47,7 @@ if (args.Contains("--verify"))
     ok &= VerifyNullableRead();
     ok &= VerifyEnumArray();
     ok &= VerifyInt32MidLane();
+    ok &= VerifyObjectNilFirst();
     Console.WriteLine(ok ? "all OK" : "FAILED");
     return ok ? 0 : 1;
 }
@@ -660,6 +661,20 @@ static bool VerifyFixedHeaderFuse()
 
 // the fused float-run read shapes must match the shipped loop on arity 0..N+3, on members coded as float64 / int,
 // and on every truncation (same fields, same consumption, same exception)
+static bool VerifyObjectNilFirst()
+{
+    try
+    {
+        ObjectNilFirstBenchmark.VerifyCandidates();
+        return true;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"NG ObjectNilFirst: {ex.Message}");
+        return false;
+    }
+}
+
 static bool VerifyInt32MidLane()
 {
     try

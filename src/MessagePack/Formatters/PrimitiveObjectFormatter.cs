@@ -118,6 +118,15 @@ public sealed partial class PrimitiveObjectFormatter<TWriteBuffer, TReadBuffer> 
             throw new MessagePackSerializationException("Truncated MessagePack data reading object.");
         }
 
+        // nil ahead of the ladder: free for every other token, and 8% on data where nil and non-nil
+        // alternate unpredictably (nothing where the predictor expects the nil: ObjectNilFirstBenchmark)
+        if (code == MessagePackCode.Nil)
+        {
+            buffer.TryReadNil();
+            value = null;
+            return;
+        }
+
         if (code <= MessagePackCode.MaxFixInt)
         {
             value = buffer.ReadByte(); // positive fixint reads as byte (v3 rule)
@@ -146,10 +155,6 @@ public sealed partial class PrimitiveObjectFormatter<TWriteBuffer, TReadBuffer> 
 
         switch (code)
         {
-            case MessagePackCode.Nil:
-                buffer.TryReadNil();
-                value = null;
-                return;
             case MessagePackCode.False:
             case MessagePackCode.True:
                 value = buffer.ReadBoolean();
