@@ -237,6 +237,24 @@ file static class WeaveTables
     public static readonly Vector128<byte> Token3DecodeShuffle128 = Vector128.Create(
         (byte)2, 1, 5, 4, 8, 7, 11, 10, 14, 13, Z, Z, Z, Z, Z, Z);
 
+    // ---- int32 mid tier (3-byte tokens [0xcd|0xd1][2B BE] out of and into dwords) ----
+
+    // 256 serialize, the same table in both lanes: 4 dwords -> 4 tokens [code][b1][b0] in
+    // lane bytes 0-11 (bytes 12-15 zero; the next store, 12 bytes on, overwrites them).
+    // IntMidCode256 scatters each sign-selected code dword's low byte into its code slot.
+    public static readonly Vector256<byte> Token3WeaveDwords256 = Vector256.Create(
+        Z, 1, 0, Z, 5, 4, Z, 9, 8, Z, 13, 12, Z, Z, Z, Z,
+        Z, 1, 0, Z, 5, 4, Z, 9, 8, Z, 13, 12, Z, Z, Z, Z);
+    public static readonly Vector256<byte> IntMidCode256 = Vector256.Create(
+        (byte)0, Z, Z, 4, Z, Z, 8, Z, Z, 12, Z, Z, Z, Z, Z, Z,
+        0, Z, Z, 4, Z, Z, 8, Z, Z, 12, Z, Z, Z, Z, Z, Z);
+
+    // 256 decode, the same table in both lanes: 4 tokens in lane bytes 0-11 -> 4 dwords
+    // [b0][b1][code][0]; the code byte rides along for the sign select.
+    public static readonly Vector256<byte> Token3DecodeDwords256 = Vector256.Create(
+        (byte)2, 1, 0, Z, 5, 4, 3, Z, 8, 7, 6, Z, 11, 10, 9, Z,
+        2, 1, 0, Z, 5, 4, 3, Z, 8, 7, 6, Z, 11, 10, 9, Z);
+
     // ---- int64 wide tiers (9-byte tokens [0xcf|0xd3][8B BE], 8-token block = 72B) ----
 
     // 512 serialize: tokens 0-6 in one vpermi2b (source 2 = the code qwords, low byte
@@ -461,6 +479,22 @@ internal readonly struct Int32ElementCodec : IElementCodec<int>
                         written += 80;
                         i += 16;
                     }
+                    else if (Avx2.IsSupported && IsMid8(v.GetLower()))
+                    {
+                        // mid superlane on the AVX2 weave (see the 256 tier below)
+                        EmitMid8(v.GetLower(), ref Unsafe.Add(ref d, written));
+                        if (IsMid8(v.GetUpper()))
+                        {
+                            EmitMid8(v.GetUpper(), ref Unsafe.Add(ref d, written + 24));
+                            written += 48;
+                            i += 16;
+                        }
+                        else
+                        {
+                            written += 24;
+                            i += 8;
+                        }
+                    }
                     else
                     {
                         // mixed 16: scalar classify chain, then re-probe the superlanes
@@ -516,6 +550,27 @@ internal readonly struct Int32ElementCodec : IElementCodec<int>
                         }
                         written += 80;
                         i += 16;
+                    }
+                    else if (Avx2.IsSupported && IsMid8(a))
+                    {
+                        // mid superlane: every element a 3-byte token ([0xcd|0xd1][2B BE]),
+                        // i.e. 256..65535 or -32768..-129 - what an index buffer holds, and
+                        // neither of the two lanes above. 8 or 16 tokens per pass; after an 8
+                        // the loop re-probes from the middle, so a run that starts or ends
+                        // inside the 16 still engages. Measured 5-6x over the scalar chain
+                        // on such runs, +5-8% on random-class data (Int32MidLaneBenchmark).
+                        EmitMid8(a, ref Unsafe.Add(ref d, written));
+                        if (IsMid8(b))
+                        {
+                            EmitMid8(b, ref Unsafe.Add(ref d, written + 24));
+                            written += 48;
+                            i += 16;
+                        }
+                        else
+                        {
+                            written += 24;
+                            i += 8;
+                        }
                     }
                     else
                     {
@@ -636,6 +691,61 @@ internal readonly struct Int32ElementCodec : IElementCodec<int>
         var codes = (Vector256.Create(0x000000ce) ^ (Vector256.ShiftRightArithmetic(permuted, 31) & Vector256.Create(0x0000001c))).AsByte();
         return Avx2.Shuffle(permuted.AsByte(), WeaveTables.Token5WeaveIndices256) | Avx2.Shuffle(codes, WeaveTables.IntCode256);
     }
+
+    /// <summary>
+    /// All 8 elements encode as a 3-byte token: inside [-32768, 65535] and outside [-128, 255].
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool IsMid8(Vector256<int> v)
+    {
+        return Vector256.LessThanOrEqualAll((v + Vector256.Create(32768)).AsUInt32(), Vector256.Create(98303u))
+            && Vector256.GreaterThanOrEqualAll((v + Vector256.Create(128)).AsUInt32(), Vector256.Create(384u));
+    }
+
+    /// <summary>
+    /// 8 verified mid elements to 8 tokens (24 bytes) in two 16-byte stores, each dword's
+    /// low two bytes shuffled straight into [code][b1][b0] with no narrowing step. The code
+    /// is 0xcd (uint16) or 0xd1 (int16) by the sign mask (0xcd ^ 0x1c = 0xd1). The second
+    /// store ends 4 zero bytes past the run: inside the 5 bytes/element the region reserves,
+    /// and overwritten by whatever the region writes next.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void EmitMid8(Vector256<int> v, ref byte d)
+    {
+        var codes = (Vector256.Create(0x000000cd) ^ (Vector256.ShiftRightArithmetic(v, 31) & Vector256.Create(0x0000001c))).AsByte();
+        var tokens = Avx2.Shuffle(v.AsByte(), WeaveTables.Token3WeaveDwords256) | Avx2.Shuffle(codes, WeaveTables.IntMidCode256);
+        tokens.GetLower().StoreUnsafe(ref d);
+        tokens.GetUpper().StoreUnsafe(ref Unsafe.Add(ref d, 12));
+    }
+
+    /// <summary>
+    /// Mid superlane decode: 8 tokens of [0xcd|0xd1][2B BE] = the next 24 bytes of a window of
+    /// at least 32 (<paramref name="w"/> is its first 32). The gate is a code at every third
+    /// byte from 0 to 21; byte 0 is a token start and each code fixes where the next token
+    /// starts, so the mask alone proves the layout. An int destination has no overflow case
+    /// and non-minimal payloads decode as the scalar reader decodes them, so nothing else
+    /// needs validating. Returns false with nothing stored when the gate fails.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool TryDecodeMid8(ref byte w0, Vector256<byte> w, ref int dst, int i)
+    {
+        uint mid = Vector256.Equals(w, Vector256.Create(MessagePackCode.UInt16)).ExtractMostSignificantBits()
+            | Vector256.Equals(w, Vector256.Create(MessagePackCode.Int16)).ExtractMostSignificantBits();
+        if ((mid & 0x249249u) != 0x249249u)
+        {
+            return false;
+        }
+
+        // lanes = window bytes 0-15 and 12-27: tokens 0-3 and 4-7, each at lane bytes 0-11
+        var lanes = Vector256.Create(w.GetLower(), Vector128.LoadUnsafe(ref w0, 12));
+        // dword = b0 | b1 << 8 | code << 16. Bit 4 of the code tells 0xd1 from 0xcd: an int16
+        // keeps its sign extension, a uint16 only its low word.
+        var dw = Avx2.Shuffle(lanes, WeaveTables.Token3DecodeDwords256).AsInt32();
+        var signExtended = Vector256.ShiftRightArithmetic(Vector256.ShiftLeft(dw, 16), 16);
+        var isInt16 = Vector256.ShiftRightArithmetic(Vector256.ShiftLeft(dw, 11), 31);
+        (signExtended & (isInt16 | Vector256.Create(0x0000ffff))).StoreUnsafe(ref dst, (nuint)i);
+        return true;
+    }
 #endif
 
     public void ReadElements<TReadBuffer>(ref TReadBuffer buffer, Span<int> destination)
@@ -718,6 +828,14 @@ internal readonly struct Int32ElementCodec : IElementCodec<int>
                             i += 16;
                             continue;
                         }
+
+                        // mid superlane on the AVX2 gather (see the AVX2 tier below)
+                        if (Avx2.IsSupported && TryDecodeMid8(ref w0, lo512.GetLower(), ref dst, i))
+                        {
+                            buffer.Advance(24);
+                            i += 8;
+                            continue;
+                        }
                     }
                     else if (Avx2.IsSupported && window.Length >= 32)
                     {
@@ -739,6 +857,16 @@ internal readonly struct Int32ElementCodec : IElementCodec<int>
                             shuffled.GetUpper().StoreUnsafe(ref Unsafe.As<int, byte>(ref dst), ((nuint)i * 4) + 12);
                             buffer.Advance(30);
                             i += 6;
+                            continue;
+                        }
+
+                        // mid superlane: 8 tokens of [0xcd|0xd1][2B BE] per window, 24 bytes
+                        // consumed (measured 7-10x over the scalar reader on index-buffer
+                        // runs, a tie on random-class data: Int32MidLaneBenchmark)
+                        if (TryDecodeMid8(ref MemoryMarshal.GetReference(window), w, ref dst, i))
+                        {
+                            buffer.Advance(24);
+                            i += 8;
                             continue;
                         }
                     }

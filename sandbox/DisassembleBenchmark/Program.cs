@@ -46,6 +46,7 @@ if (args.Contains("--verify"))
     ok &= VerifyFloatRunFuse();
     ok &= VerifyNullableRead();
     ok &= VerifyEnumArray();
+    ok &= VerifyInt32MidLane();
     Console.WriteLine(ok ? "all OK" : "FAILED");
     return ok ? 0 : 1;
 }
@@ -659,6 +660,20 @@ static bool VerifyFixedHeaderFuse()
 
 // the fused float-run read shapes must match the shipped loop on arity 0..N+3, on members coded as float64 / int,
 // and on every truncation (same fields, same consumption, same exception)
+static bool VerifyInt32MidLane()
+{
+    try
+    {
+        Int32MidLaneBenchmark.VerifyCandidates();
+        return true;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"NG Int32MidLane: {ex.Message}");
+        return false;
+    }
+}
+
 static bool VerifyFloatRunFuse()
 {
     try

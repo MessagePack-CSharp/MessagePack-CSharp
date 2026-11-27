@@ -24,6 +24,8 @@ public class CollectionAndObjectTests
             {
                 "small" => rand.Next(-32, 128),
                 "large" => rand.Next(2) == 0 ? rand.Next(65536, int.MaxValue) : rand.Next(int.MinValue, -32768),
+                "mid" => rand.Next(2) == 0 ? rand.Next(256, 65536) : rand.Next(-32768, -128), // every token 3 bytes, both codes
+                "index" => i % 13 == 0 ? 41 : rand.Next(256, 9000), // an index buffer with a marker: mid runs shorter than 16
                 _ => rand.Next(8) switch
                 {
                     0 => rand.Next(0, 128),
@@ -40,12 +42,15 @@ public class CollectionAndObjectTests
         return values;
     }
 
-    // SIMD chunk boundaries: 0/1/15/16/17/31/32/33/63/64/65/100/1000, all three distributions.
-    // "mixed" exercises the scalar-chunk fallback inside the SIMD loop.
+    // SIMD chunk boundaries: 0/1/15/16/17/31/32/33/63/64/65/100/1000, every distribution.
+    // "mixed" exercises the scalar-chunk fallback inside the SIMD loop; "mid" and "index" the
+    // 3-byte-token superlane, whole and in runs shorter than its 16-element probe.
     [Theory]
     [InlineData("small")]
     [InlineData("mixed")]
     [InlineData("large")]
+    [InlineData("mid")]
+    [InlineData("index")]
     public void Int32Array_AllSizes_MatchOracleAndRoundtrip(string distribution)
     {
         foreach (var count in (int[])[0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 1000, 100_000])
@@ -135,6 +140,84 @@ public class CollectionAndObjectTests
         Assert.Equal(edges, MessagePackSerializer.Deserialize<int[]>(MessagePackSerializer.Serialize(edges)));
     }
 
+    [Fact]
+    public void Int32Array_MidChunkEdges()
+    {
+        // the mid-superlane mirror of WideChunkEdges: a run of 3-byte tokens (uint16 and int16
+        // class interleaved, so both code bytes appear) broken at every offset by one value of
+        // each other class and by the values just past each end of the two mid ranges
+        foreach (var breaker in (int[])[7, -5, 200, -100, 100_000, -100_000, 255, 65536, -128, -32769])
+        {
+            for (int breakAt = 0; breakAt < 48; breakAt++)
+            {
+                var value = new int[48];
+                for (int i = 0; i < value.Length; i++) value[i] = (i % 3) switch { 0 => 256 + i, 1 => -129 - i, _ => 65535 - i };
+                value[breakAt] = breaker;
+                var ours = MessagePackSerializer.Serialize(value);
+                Assert.Equal(Oracle.Serialize(value), ours);
+                Assert.Equal(value, MessagePackSerializer.Deserialize<int[]>(ours));
+            }
+        }
+
+        // threshold values: mid is exactly [256, 65535] and [-32768, -129]
+        {
+            int[] edges =
+            [
+                256, 65535, -129, -32768,
+                257, 65534, -130, -32767,
+                32767, 32768, -129, 256,
+                65535, -32768, 256, -129,
+            ];
+            var ours = MessagePackSerializer.Serialize(edges);
+            Assert.Equal(3 + 16 * 3, ours.Length); // array16 header and sixteen 3-byte tokens
+            Assert.Equal(Oracle.Serialize(edges), ours);
+            Assert.Equal(edges, MessagePackSerializer.Deserialize<int[]>(ours));
+
+            // one sign only, in both halves of the 16
+            foreach (var sign in (int[])[1, -1])
+            {
+                var run = new int[40];
+                for (int i = 0; i < run.Length; i++) run[i] = sign * (1000 + i * 700);
+                var bytes = MessagePackSerializer.Serialize(run);
+                Assert.Equal(Oracle.Serialize(run), bytes);
+                Assert.Equal(run, MessagePackSerializer.Deserialize<int[]>(bytes));
+            }
+        }
+
+        // deserialize gate: non-minimal tokens inside a mid run read as the scalar reader reads
+        // them - an int16 token sign-extends whatever it holds (positive payloads too), a uint16
+        // token never does (payloads with the top bit set stay positive)
+        {
+            var bytes = new byte[3 + 32 * 3];
+            bytes[0] = 0xdc; bytes[1] = 0; bytes[2] = 32; // array16 header, 32 elements
+            var expected = new int[32];
+            for (int t = 0; t < 32; t++)
+            {
+                ushort payload = (t % 4) switch
+                {
+                    0 => (ushort)(t * 3),          // small: not minimal as a 3-byte token
+                    1 => (ushort)(0x8000 + t),     // top bit set
+                    2 => (ushort)(0xff00 + t),     // -256 + t as an int16
+                    _ => (ushort)(0x7f00 + t),
+                };
+                bool int16 = (t / 4) % 2 == 0;
+                bytes[3 + t * 3] = int16 ? (byte)0xd1 : (byte)0xcd;
+                BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(3 + t * 3 + 1), payload);
+                expected[t] = int16 ? (short)payload : payload;
+            }
+            Assert.Equal(expected, MessagePackSerializer.Deserialize<int[]>(bytes));
+            Assert.Equal(expected, Oracle.Deserialize<int[]>(bytes));
+
+            // a token of another class anywhere in the window sends it to the scalar reader
+            for (int t = 0; t < 32; t++)
+            {
+                var broken = (byte[])bytes.Clone();
+                broken[3 + t * 3] = 0xc0; // nil where an int is expected
+                Assert.Throws<MessagePackSerializationException>(() => MessagePackSerializer.Deserialize<int[]>(broken));
+            }
+        }
+    }
+
     sealed class Chunk : System.Buffers.ReadOnlySequenceSegment<byte>
     {
         public Chunk(ReadOnlyMemory<byte> memory) => Memory = memory;
@@ -155,7 +238,7 @@ public class CollectionAndObjectTests
     {
         // the SIMD deserialize loop needs 16 contiguous bytes; short windows at segment
         // boundaries must fall to the scalar chunk (which stitches) and then RESUME SIMD
-        foreach (var distribution in (string[])["small", "mixed", "large"])
+        foreach (var distribution in (string[])["small", "mixed", "large", "mid", "index"])
         {
             var expected = MakeInts(1000, distribution);
             var bytes = MessagePackSerializer.Serialize(expected);
@@ -186,6 +269,8 @@ public class CollectionAndObjectTests
     [InlineData("small")]
     [InlineData("mixed")]
     [InlineData("large")]
+    [InlineData("mid")]
+    [InlineData("index")]
     public void Int32Shapes_AllSizes_MatchOracleAndRoundtrip(string distribution)
     {
         foreach (var count in (int[])[0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 1000])
@@ -233,7 +318,7 @@ public class CollectionAndObjectTests
     {
         // List deserialize goes through SetCount + the shared SIMD read core: short
         // windows at segment boundaries must fall to the scalar reader and resume SIMD
-        foreach (var distribution in (string[])["small", "mixed", "large"])
+        foreach (var distribution in (string[])["small", "mixed", "large", "mid", "index"])
         {
             var expected = MakeInts(1000, distribution);
             var bytes = MessagePackSerializer.Serialize(expected);
