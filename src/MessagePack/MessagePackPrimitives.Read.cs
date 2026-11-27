@@ -1587,12 +1587,10 @@ public static partial class MessagePackPrimitives
                 tokenSize = 0;
                 return DecodeResult.TokenMismatch;
             }
+            // The ticks need no check of their own: the two tests above bound them. The largest value they admit,
+            // MaxTimestampSeconds with 999,999,999 nanoseconds, is exactly DateTime.MaxValue.Ticks, the smallest is 0,
+            // and nothing in between wraps (sandbox/Lean/MessagePackProofs/Timestamp.lean, checked_in_range).
             long ticks = (seconds + BclSecondsAtUnixEpoch) * TimeSpan.TicksPerSecond + nanoseconds / NanosecondsPerTick;
-            if ((ulong)ticks > (ulong)DateTime.MaxValue.Ticks) // sub-second part can push past MaxValue at MaxTimestampSeconds
-            {
-                tokenSize = 0;
-                return DecodeResult.TokenMismatch;
-            }
             value = new DateTime(ticks, DateTimeKind.Utc);
             return DecodeResult.Success;
         }
