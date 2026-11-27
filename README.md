@@ -86,45 +86,45 @@ Values as small as a primitive measure the serializer's own setup cost. The meas
 
 ### Whole documents
 
-For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). Every row holds the same data and reads back its own output. Mean time in μs; the last row is the geometric mean of the ratio to v4 (array).
+For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). Every row holds the same data and reads back its own output. Mean time in μs; the last row is the geometric mean of the ratio to v4 (array). These runs turn concurrent GC off: several documents allocate arrays of 85 KB or more on every call, and with a background GC in play those rows swing with the collector's timing rather than with the serializer. What the blocking collections cost is part of every row.
 
 #### Serialize
 
 | Document | **v4 (array/default)** | v4 (map) | Nerdbank (array) | **Nerdbank (map/default)** | System.Text.Json |
 |---|---:|---:|---:|---:|---:|
-| apache_builds | 23.4 | 23.6 | 37.7 | 46.2 | 106.5 |
-| canada | 319.4 | 325.4 | 414.4 | 412.6 | 8,392.8 |
-| citm_catalog | 79.3 | 100.2 | 185.4 | 290.6 | 666.9 |
-| github_events | 9.2 | 11.5 | 16.5 | 22.1 | 37.7 |
-| gsoc-2018 | 578.2 | 620.9 | 755.5 | 848.7 | 2,625.7 |
-| instruments | 7.0 | 12.5 | 34.8 | 60.2 | 128.8 |
-| marine_ik | 440.1 | 459.7 | 699.4 | 757.6 | 7,376.2 |
-| mesh | 84.8 | 86.4 | 105.1 | 103.7 | 2,071.0 |
-| numbers | 6.6 | 6.6 | 7.8 | 7.9 | 601.3 |
-| random | 162.8 | 177.9 | 249.9 | 314.3 | 884.1 |
-| twitter | 102.6 | 135.1 | 195.6 | 286.2 | 586.2 |
-| update-center | 197.8 | 218.8 | 284.5 | 344.7 | 623.5 |
-| geometric mean | 1.00x | 1.15x | 1.70x | 2.08x | 10.20x |
+| apache_builds | 24.4 | 26.2 | 38.1 | 47.9 | 105.9 |
+| canada | 504.4 | 535.0 | 596.8 | 596.6 | 8,715.6 |
+| citm_catalog | 103.4 | 179.5 | 212.6 | 385.2 | 791.5 |
+| github_events | 9.3 | 11.1 | 15.7 | 22.5 | 36.6 |
+| gsoc-2018 | 847.1 | 924.6 | 1,010.0 | 1,119.5 | 2,880.3 |
+| instruments | 7.1 | 11.6 | 41.4 | 62.3 | 116.3 |
+| marine_ik | 615.4 | 626.1 | 919.2 | 993.9 | 7,454.2 |
+| mesh | 122.2 | 131.3 | 175.2 | 179.4 | 2,113.6 |
+| numbers | 26.2 | 25.6 | 26.4 | 26.5 | 576.0 |
+| random | 238.4 | 279.5 | 329.7 | 423.8 | 1,014.5 |
+| twitter | 200.1 | 306.3 | 301.8 | 459.5 | 794.0 |
+| update-center | 296.1 | 348.0 | 391.9 | 487.0 | 743.7 |
+| geometric mean | 1.00x | 1.21x | 1.59x | 1.99x | 7.34x |
 
 #### Deserialize
 
 | Document | **v4 (array/default)** | v4 (map) | Nerdbank (array) | **Nerdbank (map/default)** | System.Text.Json |
 |---|---:|---:|---:|---:|---:|
-| apache_builds | 72.9 | 76.7 | 86.1 | 113.8 | 144.6 |
-| canada | 1,756.9 | 1,756.1 | 1,982.4 | 1,987.7 | 10,993.0 |
-| citm_catalog | 184.6 | 227.6 | 361.6 | 674.4 | 1,519.4 |
-| github_events | 24.7 | 29.5 | 35.8 | 59.1 | 78.8 |
-| gsoc-2018 | 985.7 | 1,014.2 | 1,078.0 | 1,365.6 | 3,186.7 |
-| instruments | 23.2 | 40.6 | 53.7 | 147.9 | 182.5 |
-| marine_ik | 1,075.7 | 1,100.3 | 1,855.7 | 2,814.8 | 9,284.0 |
-| mesh | 184.3 | 186.0 | 324.8 | 330.3 | 2,200.7 |
-| numbers | 4.4 | 4.4 | 29.0 | 28.4 | 473.5 |
-| random | 330.9 | 379.1 | 448.8 | 704.9 | 1,493.2 |
-| twitter | 235.3 | 307.2 | 339.3 | 563.5 | 1,023.2 |
-| update-center | 373.4 | 435.9 | 524.5 | 818.2 | 1,047.4 |
-| geometric mean | 1.00x | 1.14x | 1.69x | 2.45x | 6.44x |
+| apache_builds | 72.2 | 75.9 | 90.4 | 114.9 | 146.2 |
+| canada | 1,137.4 | 1,139.3 | 1,518.8 | 1,501.8 | 9,821.2 |
+| citm_catalog | 183.1 | 227.9 | 344.4 | 682.7 | 1,520.1 |
+| github_events | 24.7 | 28.4 | 35.3 | 67.0 | 76.4 |
+| gsoc-2018 | 1,035.8 | 1,066.3 | 1,131.6 | 1,427.8 | 3,405.5 |
+| instruments | 23.0 | 42.0 | 58.3 | 147.2 | 181.6 |
+| marine_ik | 822.7 | 868.5 | 1,588.3 | 2,450.3 | 9,140.9 |
+| mesh | 136.3 | 137.4 | 376.5 | 379.5 | 2,313.9 |
+| numbers | 4.3 | 4.2 | 29.8 | 31.5 | 478.6 |
+| random | 331.6 | 381.7 | 459.5 | 706.8 | 1,495.2 |
+| twitter | 234.1 | 303.5 | 336.4 | 583.0 | 1,008.0 |
+| update-center | 402.4 | 460.7 | 550.5 | 830.1 | 1,047.5 |
+| geometric mean | 1.00x | 1.14x | 1.81x | 2.66x | 6.94x |
 
-`numbers` is a bare `double[]`, which has no array or map form, so its two columns per library are the same measurement.
+`numbers` is a bare `double[]`, which has no array or map form, so its two columns per library are the same measurement. Its serialize row is the collector's: the 88 KB result is a large-object allocation per call, and every MessagePack row pays the same for it.
 
 ## Quick Start
 

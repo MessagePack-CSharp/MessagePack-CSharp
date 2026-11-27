@@ -95,12 +95,65 @@ using RedoxData;
 // identical across the four msgpack rows; System.Text.Json allocates 3-4x the graph on the float
 // documents (canada 8,735 vs 2,620 KB) and the JSON payload plus a few percent on serialize.
 //
+// GC NOTE (2026-11-25, after Int32ElementCodec gained its 3-byte-token lane, see
+// Int32MidLaneBenchmark): mesh and marine_ik allocate LOH arrays on every deserialize, and their rows
+// are bound by the GC mode at least as much as by the serializer. Re-measured with the lane, same
+// machine, 10 iterations, us/op, V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json:
+//   mesh        serialize    54.4 |  55.0 | 103.8 | 103.4 |  2087   (round 2: 84.8 | 86.4 | 105.1 | 103.7 | 2071)
+//   mesh        deserialize 505.8 | 526.7 | 318.1 | 332.3 |  2183   (round 2: 184.3 | 186.0 | 324.8 | 330.3 | 2201)
+//   mesh        deserialize, [GcConcurrent(false)]: 137.0 | 134.9 | 380.8 | 385.1 | 2374
+//   marine_ik   serialize   421.9 | 440.5 | 662.6 | 782.1 |  7329   deserialize 1050 | 1073 | 1816 | 2603 | 9172
+// Under the default concurrent GC the mesh deserialize row reads 2.7x WORSE than round 2 although the
+// decode got faster (the reading: its LOH allocations now wait on a background gen2 GC); with blocking
+// GCs it reads 137 us, 2.8x ahead of Nerdbank. Hence round 3.
+//
+// MEASURED round 3 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm --join, CONCURRENT GC
+// OFF, with the int32 mid lane; every cell at or under 1.5% standard error). µs/op,
+// columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json:
+//                  -------------- Serialize --------------   ------------- Deserialize -------------
+//   apache_builds    24.4 |  26.2 |  38.1 |  47.9 |  105.9     72.2 |  75.9 |  90.4 | 114.9 |  146.2
+//   canada          504.4 | 535.0 | 596.8 | 596.6 |   8716     1137 |  1139 |  1519 |  1502 |   9821
+//   citm_catalog    103.4 | 179.5 | 212.6 | 385.2 |  791.5    183.1 | 227.9 | 344.4 | 682.7 |   1520
+//   github_events     9.3 |  11.1 |  15.7 |  22.5 |   36.6     24.7 |  28.4 |  35.3 |  67.0 |   76.4
+//   gsoc-2018       847.1 | 924.6 |  1010 |  1120 |   2880     1036 |  1066 |  1132 |  1428 |   3406
+//   instruments       7.1 |  11.6 |  41.4 |  62.3 |  116.3     23.0 |  42.0 |  58.3 | 147.2 |  181.6
+//   marine_ik       615.4 | 626.1 | 919.2 | 993.9 |   7454    822.7 | 868.5 |  1588 |  2450 |   9141
+//   mesh            122.2 | 131.3 | 175.2 | 179.4 |   2114    136.3 | 137.4 | 376.5 | 379.5 |   2314
+//   numbers          26.2 |  25.6 |  26.4 |  26.5 |  576.0      4.3 |   4.2 |  29.8 |  31.5 |  478.6
+//   random          238.4 | 279.5 | 329.7 | 423.8 |   1015    331.6 | 381.7 | 459.5 | 706.8 |   1495
+//   twitter         200.1 | 306.3 | 301.8 | 459.5 |  794.0    234.1 | 303.5 | 336.4 | 583.0 |   1008
+//   update-center   296.1 | 348.0 | 391.9 | 487.0 |  743.7    402.4 | 460.7 | 550.5 | 830.1 |   1048
+//   geomean ratio    1.00 |  1.21 |  1.59 |  1.99 |   7.34     1.00 |  1.14 |  1.81 |  2.66 |   6.94
+// V4 array is fastest on 23 cells and inside a four-way tie on the 24th (numbers serialize). V4 map is
+// ahead of Nerdbank array on 22 and level with it on numbers and twitter serialize (306.3 vs 301.8).
+// WHAT THE GC SETTING MOVED, against round 2 (V4 array): the setting does not remove the collector from
+// the table, it changes which rows pay for it and on which thread.
+//   - Serialize rows that return 85 KB or more (an LOH byte[] per call) are dearer: numbers 6.6 -> 26.2,
+//     twitter 102.6 -> 200.1, canada 319 -> 504, update-center 198 -> 296, gsoc-2018 578 -> 847, random
+//     163 -> 238, marine_ik 440 -> 615, citm_catalog 79 -> 103, and mesh 54.4 (with the lane, concurrent)
+//     -> 122.2. The three documents under 85 KB did not move (apache_builds, github_events, instruments:
+//     within 5%). The reading: a background GC had been clearing that garbage off the measured thread,
+//     and a blocking one stops it. The bill grows with the payload: V4 map's twitter (407 KB against the
+//     array form's 221 KB) went 135 -> 306. numbers serialize is now the collector: four msgpack rows at
+//     26 us for a row that read 6.6 us in round 2.
+//   - Deserialize is steadier and, where the graph holds LOH arrays, cheaper: canada 1757 -> 1137,
+//     marine_ik 1076 -> 823, mesh 184 -> 136 (the lane and the setting together). The rest stayed within
+//     8% (gsoc-2018 +5%, update-center +8%).
+// So the deserialize half now compares the msgpack rows on equal GC footing (they allocate the same
+// graph), and the serialize half charges every library a GC rent by payload size on top of its own
+// cost, which compresses the ratios (Nerdbank
+// array 1.70 -> 1.59, System.Text.Json 10.2 -> 7.3). The rows keep returning a fresh byte[] all the same
+// (neuecc, 2026-11-25): how a library arrives at that array - sizing it, growing it, copying it - is part
+// of its serialize and belongs in the measurement, so writing into a reused buffer is not an option here.
+//
 // Data: sandbox/DisassembleBenchmark/redox-data/*.json (gitignored; fetch-redox-data.ps1 downloads the
 // pinned simdjson-data revision RE:Dox uses), overridable with REDOX_DATA_DIR.
 //
 // Usage:
 //   dotnet run -c Release -- --redox-check                                  (setup gate only, in-process)
 //   dotnet run -c Release -- --filter *RedoxBenchmark* --no-disasm --join   (the table; --iterations=N widens ShortRun)
+// Concurrent GC is off since round 3 (the GC NOTE and round 3 above say what that buys and costs).
+[GcConcurrent(false)]
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [CategoriesColumn]
 [GenericTypeArguments(typeof(ApacheBuilds), typeof(ApacheBuilds.Root), typeof(RedoxMapData.ApacheBuilds.Root))]
