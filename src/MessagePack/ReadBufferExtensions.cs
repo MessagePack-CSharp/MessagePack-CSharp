@@ -549,7 +549,7 @@ public static class ReadBufferExtensions
 
         // Iterative count-based walk, where each container adds its children to the outstanding count.
         // Container, str/bin and ext headers go through the existing stitch-aware readers,
-        // whose allocation-bomb guards already reject a payload-length claim exceeding the remaining data (bin32pretending 2GB throws at the header),
+        // whose allocation-bomb guards already reject a payload-length claim exceeding the remaining data (a bin32 pretending to hold 2GB throws at the header),
         // so their payload advances are always in bounds; only the fixed-size token advances are validated here.
 
         /// <summary>Skips exactly one value including its entire subtree, without recursion, so nesting depth cannot exhaust the stack.</summary>

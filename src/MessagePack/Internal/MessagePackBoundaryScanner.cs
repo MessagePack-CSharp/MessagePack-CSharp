@@ -15,6 +15,15 @@ internal struct MessagePackBoundaryScanner
     // the largest tokenSize TryReadToken can require (ext32: code + 4 length bytes + type byte)
     const int MaxTokenSize = 6;
 
+    // More outstanding values than any input can deliver: each is at least one byte and a sequence is at most
+    // long.MaxValue bytes. The count is built from numbers read off the wire (a map32 header adds up to 2^33 - 2 for
+    // its 5 bytes), so without a bound 5 GiB of such headers wrap it, reachable when MaxBufferedMessageSize is
+    // long.MaxValue, and a wrapped count puts the end of the value in the wrong place.
+    // Tested between spans, never in the hot loop: one span is below 2^31 bytes and so adds less than 2^62, which
+    // means a count that enters a span within the bound cannot wrap inside it
+    // (sandbox/Lean/MessagePackProofs/Tokens.lean, span_no_wrap).
+    const long MaxOutstandingValues = 1L << 62;
+
     long remainingValues;     // msgpack values still outstanding (each container adds its children)
     long pendingPayloadBytes; // opaque bytes (str/bin/ext payloads, numeric bodies) still to pass over
     long consumed;            // offset into the buffered sequence already scanned
@@ -78,6 +87,10 @@ internal struct MessagePackBoundaryScanner
             // and nothing to stitch, a header running past the end is simply more data needed
             var index = (int)consumed;
             var status = ScanSpan(buffer.FirstSpan, ref remaining, ref pending, ref index, out _);
+            if (remaining > MaxOutstandingValues)
+            {
+                MessagePackSerializationException.ThrowImplausibleValueCount(remaining);
+            }
             remainingValues = remaining;
             pendingPayloadBytes = pending;
             consumed = index;
@@ -116,6 +129,10 @@ internal struct MessagePackBoundaryScanner
             {
                 var index = 0;
                 var status = ScanSpan(memory.Span, ref remaining, ref pending, ref index, out var need);
+                if (remaining > MaxOutstandingValues)
+                {
+                    MessagePackSerializationException.ThrowImplausibleValueCount(remaining);
+                }
                 offset += index;
                 if (status == ScanStatus.Done)
                 {

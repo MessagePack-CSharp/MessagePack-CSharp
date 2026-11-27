@@ -71,6 +71,9 @@ public class MessagePackSerializationException : Exception
     internal static Exception ThrowInvalidEnumName<T>(string name) => throw new MessagePackSerializationException($"'{name}' is not a defined name of {typeof(T).FullName}");
 
     [DoesNotReturn]
+    internal static Exception ThrowImplausibleValueCount(long outstandingValues) => throw new MessagePackSerializationException($"The array and map headers of the MessagePack value claim {outstandingValues} values still to come, more than any input can hold");
+
+    [DoesNotReturn]
     internal static Exception ThrowImplausibleCollectionHeader(string kind, int count, long bytesRemaining) => throw new MessagePackSerializationException($"The {kind} header claims {(uint)count} elements, which cannot fit in the {bytesRemaining} remaining payload bytes");
 
     [DoesNotReturn]
