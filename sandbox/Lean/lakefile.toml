@@ -1,0 +1,5 @@
+name = "MessagePackProofs"
+defaultTargets = ["MessagePackProofs"]
+
+[[lean_lib]]
+name = "MessagePackProofs"

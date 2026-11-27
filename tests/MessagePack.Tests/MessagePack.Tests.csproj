@@ -57,6 +57,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- LeanModelVectorTests: what the Lean model (sandbox/Lean) computes, printed by sandbox/Lean/Vectors.lean -->
+    <EmbeddedResource Include="..\..\sandbox\Lean\vectors\*.txt" LogicalName="LeanVectors/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\MessagePack\MessagePack.csproj" />
     <ProjectReference Include="..\..\src\MessagePack.LZ4\MessagePack.LZ4.csproj" />
     <ProjectReference Include="..\..\src\MessagePack.Zstandard\MessagePack.Zstandard.csproj" />
