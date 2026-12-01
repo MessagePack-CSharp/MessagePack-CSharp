@@ -91,10 +91,10 @@ public class StringInterningFormatterTests
     }
 
     [Fact]
-    public void LargeString_TakesTheRentedPathAndStillInterns()
+    public void LargeString_StillInterns()
     {
         var options = CreateOptions();
-        var value = string.Concat(Enumerable.Repeat("0123456789", 100)); // 1000 UTF-8 bytes > 256 stackalloc cap
+        var value = string.Concat(Enumerable.Repeat("0123456789", 1000)); // str16, 10000 UTF-8 bytes
         var payload = MessagePackSerializer.Serialize(value, options);
 
         var first = MessagePackSerializer.Deserialize<string?>(payload, options)!;
@@ -119,42 +119,186 @@ public class StringInterningFormatterTests
     }
 
     [Fact]
-    public void CallerSuppliedSet_SharesAcrossFactoriesAndAcceptsSeeds()
+    public void FactoryInstance_IsThePoolsSharingScope()
     {
-        var sharedSet = new HashSet<string>();
-        var seed = new string("seeded".ToCharArray()); // fresh instance, not the literal
-        sharedSet.Add(seed);
-
+        var shared = new StringInterningFormatterFactory();
         var optionsA = new MessagePackSerializerOptions(new MessagePackFormatterResolver(
-            [new StringInterningFormatterFactory(sharedSet), MessagePackFormatterFactory.Default]));
+            [shared, MessagePackFormatterFactory.Default]));
         var optionsB = new MessagePackSerializerOptions(new MessagePackFormatterResolver(
-            [new StringInterningFormatterFactory(sharedSet), MessagePackFormatterFactory.Default]));
+            [shared, MessagePackFormatterFactory.Default]));
 
-        // a pre-seeded string comes back as exactly the seeded instance
-        var seedPayload = MessagePackSerializer.Serialize("seeded", optionsA);
-        Assert.Same(seed, MessagePackSerializer.Deserialize<string?>(seedPayload, optionsA));
-
-        // two factories over one set intern into the same pool
-        var payload = MessagePackSerializer.Serialize("crossFactory", optionsA);
+        // one factory in two resolvers interns into the same pool
+        var payload = MessagePackSerializer.Serialize("crossResolver", optionsA);
         var fromA = MessagePackSerializer.Deserialize<string?>(payload, optionsA)!;
         var fromB = MessagePackSerializer.Deserialize<string?>(payload, optionsB)!;
         Assert.Same(fromA, fromB);
-        Assert.Contains("crossFactory", sharedSet);
-    }
 
-    sealed class NonAlternateOrdinalComparer : IEqualityComparer<string>
-    {
-        public bool Equals(string? x, string? y) => string.Equals(x, y);
-        public int GetHashCode(string value) => StringComparer.Ordinal.GetHashCode(value);
+        // and a factory of its own is a pool of its own
+        var fromOther = MessagePackSerializer.Deserialize<string?>(payload, CreateOptions())!;
+        Assert.Equal(fromA, fromOther);
+        Assert.NotSame(fromA, fromOther);
     }
 
     [Fact]
-    public void ComparerWithoutAlternateLookup_ThrowsAtCompositionTime()
+    public void Clear_EmptiesThePool_AndInterningResumes()
     {
-        // this comparer lacks IAlternateEqualityComparer<ReadOnlySpan<char>, string>, which the
-        // span lookup requires; fail fast in the ctor rather than mid-deserialization
-        var set = new HashSet<string>(new NonAlternateOrdinalComparer());
-        Assert.Throws<ArgumentException>(() => new StringInterningFormatterFactory(set));
-        Assert.Throws<ArgumentException>(() => new StringInterningFormatter<ArrayPoolListWriteBuffer, ReadOnlySpanReadBuffer>(set));
+        var factory = new StringInterningFormatterFactory();
+        var options = new MessagePackSerializerOptions(new MessagePackFormatterResolver(
+            [factory, MessagePackFormatterFactory.Default]));
+        var payload = MessagePackSerializer.Serialize("cleared", options);
+
+        var before = MessagePackSerializer.Deserialize<string?>(payload, options)!;
+        Assert.Same(before, MessagePackSerializer.Deserialize<string?>(payload, options));
+
+        factory.Clear();
+
+        // the formatters the resolver already cached see the emptied pool: a new instance, shared from then on
+        var after = MessagePackSerializer.Deserialize<string?>(payload, options)!;
+        Assert.Equal(before, after);
+        Assert.NotSame(before, after);
+        Assert.Same(after, MessagePackSerializer.Deserialize<string?>(payload, options));
+    }
+
+    [Fact]
+    public void MalformedUtf8_DecodesAsTheDefaultReaderDoes_AndIsStablePerPayload()
+    {
+        var options = CreateOptions();
+        byte[] payload = [0xa3, (byte)'a', 0xff, (byte)'b']; // fixstr 3 with a byte no UTF-8 sequence contains
+
+        var first = MessagePackSerializer.Deserialize<string?>(payload, options)!;
+        Assert.Equal(MessagePackSerializer.Deserialize<string?>(payload), first);
+        Assert.Same(first, MessagePackSerializer.Deserialize<string?>(payload, options));
+    }
+}
+
+public class StringInternPoolTests
+{
+    static byte[] Utf8(string value) => System.Text.Encoding.UTF8.GetBytes(value);
+
+    [Fact]
+    public void Intern_ReturnsOneInstancePerDistinctBytes()
+    {
+        var pool = new StringInternPool();
+
+        var first = pool.Intern(Utf8("こんにちは"));
+        Assert.Equal("こんにちは", first);
+        Assert.Same(first, pool.Intern(Utf8("こんにちは")));
+        Assert.NotSame(first, pool.Intern(Utf8("こんにちわ")));
+        Assert.Equal(2, pool.Count);
+    }
+
+    [Fact]
+    public void Growth_KeepsEveryEntryReachable()
+    {
+        var pool = new StringInternPool();
+
+        // far past the initial table, through many resizes
+        var interned = new string[5000];
+        for (int i = 0; i < interned.Length; i++)
+        {
+            interned[i] = pool.Intern(Utf8("key" + i));
+            Assert.Equal("key" + i, interned[i]);
+        }
+        Assert.Equal(interned.Length, pool.Count);
+
+        for (int i = 0; i < interned.Length; i++)
+        {
+            Assert.Same(interned[i], pool.Intern(Utf8("key" + i)));
+        }
+        Assert.Equal(interned.Length, pool.Count);
+    }
+
+    [Fact]
+    public void Clear_DropsTheEntries()
+    {
+        var pool = new StringInternPool();
+        var keys = Enumerable.Range(0, 100).Select(i => Utf8("key" + i)).ToArray();
+        var before = keys.Select(key => pool.Intern(key)).ToArray();
+
+        pool.Clear();
+        Assert.Equal(0, pool.Count);
+
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var after = pool.Intern(keys[i]);
+            Assert.Equal(before[i], after);
+            Assert.NotSame(before[i], after);
+            Assert.Same(after, pool.Intern(keys[i]));
+        }
+        Assert.Equal(keys.Length, pool.Count);
+    }
+
+    [Fact]
+    public void ConcurrentIntern_AgreesOnOneInstancePerString()
+    {
+        // every thread interns the same keys while the table grows under them: readers are lock-free, so a lookup
+        // races both the in-place adds and the resizes, and all of them must still end on one instance per key
+        const int KeyCount = 2000;
+        var keys = Enumerable.Range(0, KeyCount).Select(i => Utf8("concurrent" + i)).ToArray();
+
+        for (int round = 0; round < 20; round++)
+        {
+            var pool = new StringInternPool();
+            var threadCount = Math.Max(4, Environment.ProcessorCount);
+            var results = new string[threadCount][];
+            using var start = new Barrier(threadCount);
+
+            var threads = Enumerable.Range(0, threadCount).Select(t => new Thread(() =>
+            {
+                var mine = new string[KeyCount];
+                start.SignalAndWait();
+                for (int i = 0; i < KeyCount; i++)
+                {
+                    var index = (i + t * 37) % KeyCount; // each thread meets the keys in its own order
+                    mine[index] = pool.Intern(keys[index]);
+                }
+                results[t] = mine;
+            })).ToArray();
+
+            foreach (var thread in threads) thread.Start();
+            foreach (var thread in threads) thread.Join();
+
+            Assert.Equal(KeyCount, pool.Count);
+            for (int i = 0; i < KeyCount; i++)
+            {
+                Assert.Equal("concurrent" + i, results[0][i]);
+                for (int t = 1; t < threadCount; t++)
+                {
+                    Assert.Same(results[0][i], results[t][i]);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void ClearDuringIntern_NeverServesAWrongString()
+    {
+        var pool = new StringInternPool();
+        var keys = Enumerable.Range(0, 500).Select(i => Utf8("racing" + i)).ToArray();
+        using var stop = new CancellationTokenSource();
+
+        var clearer = new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                pool.Clear();
+            }
+        });
+        clearer.Start();
+        try
+        {
+            for (int round = 0; round < 200; round++)
+            {
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    Assert.Equal("racing" + i, pool.Intern(keys[i]));
+                }
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            clearer.Join();
+        }
     }
 }
