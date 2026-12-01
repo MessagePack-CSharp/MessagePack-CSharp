@@ -132,6 +132,8 @@ A library designed for AOT only would refuse `Person[]`, a type one expects to j
 
 The wire format is the same: v3 and v4 read each other's output, including primitives, collections, `[MessagePackObject]` arrays and maps, `[Union]` and the LZ4 envelopes. v4 also serializes and deserializes types declared with the v3 attributes.
 
+For the step-by-step checklist with the v3 to v4 API tables, see [Migrating from MessagePack v3 to v4](doc/migrating_v3-v4.md) (earlier versions: [migration instructions](doc/migration.md)). The sections below explain the same changes in more detail.
+
 ### 1. Packages and attributes
 
 | Package | What it is |
@@ -199,7 +201,8 @@ The expensive operations (formatter construction, reflection) are isolated in th
 | `UnityBlitResolver`, `UnityBlitWithPrimitiveArrayResolver` | Dropped in v4. |
 | `MessagePackSerializer.SerializeToJson(value, options)` | Dropped in v4. |
 | `MessagePackSerializer.DefaultOptions = ...` | Gone: there is no mutable process-wide default. |
-| `NativeGuidFormatter`, `NativeDateTimeFormatter` | `MessagePackFormatterFactory.DotNetOptimized` |
+| `NativeDateTimeResolver` / `NativeDateTimeFormatter` | `NativeDateTimeFormatterFactory.Instance`, composed before `Default` |
+| `NativeGuidResolver`, `NativeDecimalResolver` and their formatters | `MessagePackFormatterFactory.DotNetOptimized`, which changes `Guid`, `decimal`, `DateTime`, `DateTimeOffset` and `BitArray` together; for one member, `[MessagePackFormatter(typeof(DotNetOptimizedFormatterFactory))]` |
 
 ### 3. Entry points
 
