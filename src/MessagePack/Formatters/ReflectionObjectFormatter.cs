@@ -979,7 +979,8 @@ public sealed partial class ReflectionObjectFormatter<TWriteBuffer, TReadBuffer,
     // not its getters. A property removed whole reads as "not set" ([Key] absent, a [DataMember] Order of -1), and one
     // that survives through its setter alone throws from GetValue ("Property Get method was not found"), so each read
     // carries a DynamicDependency on the attribute of this library it reads.
-    // The v3 [Union] of the MessagePack.Annotations shim is the one attribute that cannot be named from here.
+    // The v3 [Union] of the MessagePack.Annotations shim cannot be named from here; the shim keeps its getters itself
+    // (ILLink.Descriptors.xml).
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MessagePackObjectAttribute))]
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "attribute property reads are gated behind ReflectionFormatterFactory's RequiresUnreferencedCode annotation; the DynamicDependency keeps the getters of this library's attribute, which applying the attribute does not")]
     static bool ReadBoolProperty(object? attribute, string propertyName)

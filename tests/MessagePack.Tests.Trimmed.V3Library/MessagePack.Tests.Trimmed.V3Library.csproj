@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- A library compiled against v3's MessagePack.Annotations, for the trimmed test: the same sources as
+	     tests/PackageSmoke/V3Library, whose attribute references read "MessagePack.Annotations, Version=3.1.8.0" and
+	     bind to the 4.x shim at run time. The package is a compile-time reference only (PrivateAssets): it must not
+	     flow to MessagePack.Tests.Trimmed, where v3's attributes would collide with MessagePack's own (CS0433). -->
+	<PropertyGroup>
+		<TargetFramework>netstandard2.0</TargetFramework>
+		<LangVersion>9.0</LangVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>disable</ImplicitUsings>
+		<IsPackable>false</IsPackable>
+		<SignAssembly>false</SignAssembly>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include="..\PackageSmoke\V3Library\V3Types.cs" Link="V3Types.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="MessagePack.Annotations" Version="3.1.8" PrivateAssets="all" />
+	</ItemGroup>
+
+</Project>

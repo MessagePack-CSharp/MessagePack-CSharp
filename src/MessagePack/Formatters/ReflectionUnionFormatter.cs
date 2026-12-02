@@ -118,8 +118,9 @@ public sealed partial class ReflectionUnionFormatter<TWriteBuffer, TReadBuffer, 
     // with Key/SubType. The type-parameter form ([UnionTag("T", 0)] on a generic root) resolves against the closed
     // root's type arguments.
     // The DynamicDependency keeps [UnionTag]'s getters in a trimmed application (see ReflectionObjectFormatter's
-    // attribute reads). v3's [Union] lives in the MessagePack.Annotations shim, which this assembly cannot name: with
-    // its Key getter trimmed away the attribute reads as the migration alias below and the case is not declared.
+    // attribute reads). v3's [Union] lives in the MessagePack.Annotations shim, which this assembly cannot name, so the
+    // shim keeps Key and SubType itself (its ILLink.Descriptors.xml): with the Key getter trimmed away the attribute
+    // read as the migration alias below, no case was declared, and the hierarchy was written as nil.
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(UnionTagAttribute))]
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "attribute property reads are gated behind ReflectionFormatterFactory's RequiresUnreferencedCode annotation; the DynamicDependency keeps the getters of this library's attribute, which applying the attribute does not")]
     static List<(int Tag, Type CaseType)> ReadUnionCases(Type type)

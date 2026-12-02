@@ -35,6 +35,10 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\MessagePack\MessagePack.csproj" />
+		<!-- the 4.x shim next to a v3-built library, the setup the README asks for: V3Library's attribute references
+		     read "MessagePack.Annotations, Version=3.1.8.0" and bind to the shim's forwarders and legacy attributes -->
+		<ProjectReference Include="..\..\src\MessagePack.Annotations\MessagePack.Annotations.csproj" />
+		<ProjectReference Include="..\MessagePack.Tests.Trimmed.V3Library\MessagePack.Tests.Trimmed.V3Library.csproj" />
 	</ItemGroup>
 
 </Project>

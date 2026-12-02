@@ -39,6 +39,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- read by the trimmer under exactly this resource name; keeps the getters of v3's [Union], see the file -->
+		<EmbeddedResource Include="ILLink.Descriptors.xml" LogicalName="ILLink.Descriptors.xml" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<!-- PrivateAssets="none" because a ProjectReference packs as a dependency with exclude="Build,Analyzers" by default,
 		     which would stop MessagePack's source generator and analyzers from flowing to a consumer that references only this package.
 		     That flow is the whole reason the shim depends on MessagePack rather than copying the attributes. -->

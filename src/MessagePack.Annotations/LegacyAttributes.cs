@@ -4,6 +4,8 @@
 // resolves here and enumerating custom attributes does not throw. The reflection tier matches attributes by full name
 // and reads [Union] through its Key/SubType properties, so it serves those types unchanged.
 // [Obsolete] has no runtime effect, so the two roles do not interfere.
+// A trimmed application keeps the two getters through ILLink.Descriptors.xml (applying the attribute keeps its
+// constructor only, and MessagePack cannot name this assembly to keep them from its side).
 // Only [Union] actually has the runtime role. v3 declared the three analyzer-facing attributes below with
 // [Conditional("NEVERDEFINED")], so a v3-built assembly never carries them and their stubs matter at compile time alone
 // (verified against 3.1.8's metadata).
