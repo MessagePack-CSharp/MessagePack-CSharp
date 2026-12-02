@@ -284,6 +284,69 @@ public class SerializableMemberTypeAnalyzerTest
         Assert.Empty(diagnostics);
     }
 
+    // issue 2324: the known-type harvest walks every assembly attribute, and one that is not the analyzer's
+    // may take an array (a `params string[]` constructor), whose TypedConstant.Value throws. The analyzer went
+    // down with AD0001 for the whole compilation; the declaration next to it must still be honoured
+    [Fact]
+    public async Task AssemblyAttributeTakingAnArray_HarvestGoesOn()
+    {
+        var diagnostics = await RunAnalyzerAsync("""
+            using System;
+            using MessagePack;
+            [assembly: Labels("x", "y")]
+            [assembly: MessagePackKnownType(typeof(Known))]
+            [MessagePackObject]
+            public class Holder
+            {
+                [Key(0)] public Known Declared { get; set; }
+                [Key(1)] public Plain Undeclared { get; set; }
+            }
+            public class Known { }
+            public class Plain { }
+            [AttributeUsage(AttributeTargets.Assembly)]
+            public sealed class LabelsAttribute : Attribute
+            {
+                public LabelsAttribute(params string[] labels) { }
+            }
+            """);
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(SerializableMemberTypeAnalyzer.DiagnosticId, diagnostic.Id);
+        Assert.Contains("Holder.Undeclared", diagnostic.GetMessage());
+    }
+
+    // the same attribute on a REFERENCED assembly (read back from metadata): the harvest visits every reference
+    [Fact]
+    public async Task ReferencedAssemblyAttributeTakingAnArray_HarvestGoesOn()
+    {
+        var library = AnalyzerTestHost.CreateCompilation("""
+            using System;
+            [assembly: Labels("x", "y")]
+            [AttributeUsage(AttributeTargets.Assembly)]
+            public sealed class LabelsAttribute : Attribute
+            {
+                public LabelsAttribute(params string[] labels) { }
+            }
+            """, "LabelledLibrary");
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image).Success);
+
+        var compilation = AnalyzerTestHost.CreateCompilation("""
+            using MessagePack;
+            [MessagePackObject]
+            public class Holder
+            {
+                [Key(0)] public Plain Value { get; set; }
+            }
+            public class Plain { }
+            """).AddReferences(MetadataReference.CreateFromImage(image.ToArray()));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        var diagnostics = await compilation.WithAnalyzers([new SerializableMemberTypeAnalyzer()]).GetAnalyzerDiagnosticsAsync(CancellationToken.None);
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(SerializableMemberTypeAnalyzer.DiagnosticId, diagnostic.Id);
+        Assert.Contains("Holder.Value", diagnostic.GetMessage());
+    }
+
     [Fact]
     public async Task MemberLevelFormatterOverride_Silent()
     {

@@ -586,18 +586,18 @@ public sealed class SerializableMemberTypeAnalyzer : DiagnosticAnalyzer
         {
             foreach (var attribute in assembly.GetAttributes())
             {
-                var name = attribute.AttributeClass?.ToDisplayString();
-                if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not ITypeSymbol argument)
+                // the attribute class first: every assembly attribute of every reference passes through here, and
+                // TypedConstant.Value throws on an array argument (a `params string[]` constructor), issue 2324
+                if (attribute.AttributeClass?.ToDisplayString() != KnownTypeAttributeName
+                    || attribute.ConstructorArguments.Length != 1
+                    || attribute.ConstructorArguments[0] is not { Kind: TypedConstantKind.Type, Value: ITypeSymbol argument })
                 {
                     continue;
                 }
-                if (name == KnownTypeAttributeName)
+                knownTypes.Add(argument);
+                if (argument is INamedTypeSymbol { IsGenericType: true } generic)
                 {
-                    knownTypes.Add(argument);
-                    if (argument is INamedTypeSymbol { IsGenericType: true } generic)
-                    {
-                        knownTypes.Add(generic.OriginalDefinition);
-                    }
+                    knownTypes.Add(generic.OriginalDefinition);
                 }
             }
         }
