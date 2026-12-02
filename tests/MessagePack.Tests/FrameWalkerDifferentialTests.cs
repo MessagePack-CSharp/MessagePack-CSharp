@@ -358,8 +358,9 @@ public class FrameWalkerDifferentialTests
         static void Refuses(MessagePackMessageProcessor processor, byte[] frame)
         {
             Assert.Throws<MessagePackSerializationException>(() => processor.TryFindMessageEnd(new ReadOnlySequence<byte>(frame), out _));
-            long position = 0;
-            Assert.Throws<MessagePackSerializationException>(() => processor.TryFindMessageEnd(new ReadOnlySequence<byte>(frame), ref position, out _));
+            long walked = 0;
+            long state = 0;
+            Assert.Throws<MessagePackSerializationException>(() => processor.Walk(new ReadOnlySequence<byte>(frame), ref walked, ref state, out _));
         }
 
         var zstdReserved = ZstdRawFrame(false, 0, 0, false, [10]);
@@ -394,9 +395,10 @@ public class FrameWalkerDifferentialTests
 
     // ---- the sweep ----
 
-    // the walk position is the processor's own value: the frame walkers keep a phase bit and the header's flags above
-    // the offset (bits 56 and up), so that neither the skippable prefix nor the frame header is walked again
-    static long WalkOffset(long position) => position & ((1L << 56) - 1);
+    // The walk is two values the serializer keeps for the processor: walked, how far into the message it is done (the
+    // header it stands in front of), and state, the processor's own (the frame walkers keep a phase bit and the
+    // header's flags there, so that neither the skippable prefix nor the frame header is walked again). Walk hands
+    // the processor the message from walked on, as the serializer does.
 
     static void Sweep(MessagePackMessageProcessor processor, byte[] message, int expectedLength, string label)
     {
@@ -428,19 +430,20 @@ public class FrameWalkerDifferentialTests
                 cuts.Add(random.Next(message.Length));
             }
             long probe = 0;
+            long probeState = 0;
             var at = 0;
             while (at < message.Length)
             {
-                processor.TryFindMessageEnd(new ReadOnlySequence<byte>(behind, 0, at), ref probe, out _);
+                processor.Walk(new ReadOnlySequence<byte>(behind, 0, at), ref probe, ref probeState, out _);
                 for (var d = -4; d <= 4; d++)
                 {
-                    var c = (int)WalkOffset(probe) + d;
+                    var c = (int)probe + d;
                     if (c >= 0 && c < message.Length)
                     {
                         cuts.Add(c);
                     }
                 }
-                at = (int)Math.Max(at + 1, WalkOffset(probe) + 5);
+                at = (int)Math.Max(at + 1, probe + 5);
             }
         }
 
@@ -450,34 +453,34 @@ public class FrameWalkerDifferentialTests
             {
                 continue; // one-byte segments only for the small frames
             }
-            long position = 0;
-            var previousPosition = 0L;
+            long walked = 0;
+            long state = 0;
+            var previousWalked = 0L;
             foreach (var cut in cuts)
             {
                 var prefix = Segmented(behind, cut, segmentSize);
                 Assert.False(processor.TryFindMessageEnd(in prefix, out var stateless), $"{label}: a {cut}-byte prefix of {expectedLength} reported an end (segments of {segmentSize})");
                 Assert.True(stateless > cut && stateless <= expectedLength, $"{label}: lower bound {stateless} at cut {cut} of {expectedLength}");
-                Assert.False(processor.TryFindMessageEnd(in prefix, ref position, out var resumed), $"{label}: resumed walk at cut {cut}");
+                Assert.False(processor.Walk(in prefix, ref walked, ref state, out var resumed), $"{label}: resumed walk at cut {cut}");
                 Assert.Equal(stateless, resumed);
-                Assert.True(WalkOffset(position) >= previousPosition && WalkOffset(position) <= expectedLength, $"{label}: position {WalkOffset(position)} after {previousPosition} at cut {cut}");
-                previousPosition = WalkOffset(position);
+                Assert.True(walked >= previousWalked && walked <= expectedLength, $"{label}: the walk at {walked} after {previousWalked} at cut {cut}");
+                previousWalked = walked;
             }
             foreach (var length in new[] { expectedLength, expectedLength + 1, behind.Length })
             {
                 var whole = Segmented(behind, length, segmentSize);
                 Assert.True(processor.TryFindMessageEnd(in whole, out var found), $"{label}: {length} bytes did not end (segments of {segmentSize})");
                 Assert.Equal(expectedLength, found);
-                Assert.True(processor.TryFindMessageEnd(in whole, ref position, out var foundResumed));
+                Assert.True(processor.Walk(in whole, ref walked, ref state, out var foundResumed));
                 Assert.Equal(expectedLength, foundResumed);
             }
         }
     }
 
-    // ---- the way to the resume point ----
-    // The walk position saved the headers already seen, not the way back to them: every read of a message reached its
-    // resume offset from the first segment, a TryGet and a span for each segment in front, so a message cost its
-    // buffered segments once more on every read (60 MB of empty skippable frames arriving 64 bytes at a time, 15,000
-    // pipe segments: 84 seconds for either walker). The reader starts on the segment that holds the offset.
+    // ---- the buffer a resumed walk is handed ----
+    // The walker reads from the start of its buffer, which is where its walk stands: the serializer slices the message
+    // there (AsyncDeserializeTests.IncompleteFrame_ResumesTheBoundaryWalkWhereItStood_NoWalkFromStart holds it to
+    // that). What is checked here is the walker's half: a buffer that starts anywhere in a longer sequence.
 
     static (MessagePackMessageProcessor Processor, byte[] Frame) WalkerUnderTest(string walker) => walker == "lz4"
         ? (V4Options.Default.WithLz4Frame().MessageProcessor!, [0x04, 0x22, 0x4D, 0x18, 0x60, 0x40, 0x00, 0x01, 0x00, 0x00, 0x80, 0x2A, 0x00, 0x00, 0x00, 0x00]) // header, one stored 1-byte block, end mark
@@ -497,63 +500,11 @@ public class FrameWalkerDifferentialTests
     [Theory]
     [InlineData("lz4")]
     [InlineData("zstd")]
-    public void Walkers_ReachTheirResumePointWithoutVisitingTheSegmentsInFront(string walker)
-    {
-        var (processor, frame) = WalkerUnderTest(walker);
-        var all = SkippablePrefixThenFrame(4_000, frame);
-        // 60-byte segments under 8-byte frames: a walk mostly stops a few bytes short of the end of the segment that
-        // was last, so when the next one arrives its resume point is in the one before the last
-        const int segmentSize = 60;
-        var spans = new System.Runtime.CompilerServices.StrongBox<int>();
-        var segments = new List<Segment>();
-        for (var offset = 0; offset < all.Length; offset += segmentSize)
-        {
-            var memory = new CountingMemory(all, offset, Math.Min(segmentSize, all.Length - offset), spans).Memory;
-            segments.Add(segments.Count == 0 ? new Segment(memory) : segments[^1].Append(memory));
-        }
-
-        // a segment a read: the cost of every read is the segment it stopped in and what arrived, not the message so far
-        long position = 0;
-        long flatPosition = 0;
-        for (var count = 1; count < segments.Count; count++)
-        {
-            var buffer = new ReadOnlySequence<byte>(segments[0], 0, segments[count - 1], segments[count - 1].Memory.Length);
-            Assert.False(processor.TryFindMessageEnd(in buffer, ref position, out var lowerBound));
-            Assert.False(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all, 0, (int)buffer.Length), ref flatPosition, out var flatLowerBound));
-            Assert.Equal(flatPosition, position);
-            Assert.Equal(flatLowerBound, lowerBound);
-        }
-        var whole = new ReadOnlySequence<byte>(segments[0], 0, segments[^1], segments[^1].Memory.Length);
-        Assert.True(processor.TryFindMessageEnd(in whole, ref position, out var length));
-        Assert.Equal(all.Length, length);
-        // from the first segment on every read this was 143,379 spans for these 534 segments
-        Assert.True(spans.Value <= 4 * segments.Count, $"{spans.Value} segment spans taken for {segments.Count} segments, a segment a read");
-
-        // 16 bytes a read: the resume point is in the last segment except when the read began a new one
-        spans.Value = 0;
-        position = 0;
-        var reads = 0;
-        for (var delivered = 16; delivered < all.Length; delivered += 16)
-        {
-            var last = (delivered - 1) / segmentSize;
-            var buffer = new ReadOnlySequence<byte>(segments[0], 0, segments[last], delivered - last * segmentSize);
-            Assert.False(processor.TryFindMessageEnd(in buffer, ref position, out _));
-            Assert.True(delivered - WalkOffset(position) <= 8);
-            reads++;
-        }
-        Assert.True(processor.TryFindMessageEnd(in whole, ref position, out length));
-        Assert.Equal(all.Length, length);
-        Assert.True(spans.Value <= 3 * reads, $"{spans.Value} segment spans taken in {reads} reads of 16 bytes");
-    }
-
-    [Theory]
-    [InlineData("lz4")]
-    [InlineData("zstd")]
     public void Walkers_ResumeTheSameWay_OverASliceOfALongerSequence(string walker)
     {
-        // what the message streams hand the walker from the second message on: a buffer that starts inside a segment
-        // whose own index is not zero, with empty segments in it, cut anywhere. The resumed walk over it must say what
-        // the resumed walk over the same bytes in one array says, at every cut.
+        // what the message streams hand the walker: a buffer that starts inside a segment whose own index is not zero,
+        // with empty segments in it, cut anywhere, and from the walk's own offset on. The resumed walk over it must
+        // say what the resumed walk over the same bytes in one array says, at every cut.
         var (processor, frame) = WalkerUnderTest(walker);
         var message = SkippablePrefixThenFrame(300, frame);
         var random = new Random(20261120);
@@ -578,37 +529,18 @@ public class FrameWalkerDifferentialTests
             }
             var everything = new ReadOnlySequence<byte>(first, 0, last, last.Memory.Length);
 
-            long position = 0;
-            long flatPosition = 0;
+            long walked = 0;
+            long state = 0;
+            long flatWalked = 0;
+            long flatState = 0;
             for (var cut = 0; cut <= message.Length + 32; cut += 1 + random.Next(Math.Max(1, segmentSize)))
             {
-                var buffer = everything.Slice(front, cut);
-                var found = processor.TryFindMessageEnd(in buffer, ref position, out var length);
-                var flatFound = processor.TryFindMessageEnd(new ReadOnlySequence<byte>(bytes, front, cut), ref flatPosition, out var flatLength);
-                Assert.True(found == flatFound && length == flatLength && position == flatPosition,
-                    $"segments of {segmentSize}, cut {cut}: ({found}, {length}, {WalkOffset(position)}) against ({flatFound}, {flatLength}, {WalkOffset(flatPosition)}) in one array");
+                var found = processor.Walk(everything.Slice(front, cut), ref walked, ref state, out var length);
+                var flatFound = processor.Walk(new ReadOnlySequence<byte>(bytes, front, cut), ref flatWalked, ref flatState, out var flatLength);
+                Assert.True(found == flatFound && length == flatLength && walked == flatWalked && state == flatState,
+                    $"segments of {segmentSize}, cut {cut}: ({found}, {length}, {walked}) against ({flatFound}, {flatLength}, {flatWalked}) in one array");
                 Assert.Equal(cut >= message.Length, found);
             }
-        }
-    }
-
-    // a segment's memory that counts the spans taken of it
-    sealed class CountingMemory(byte[] bytes, int start, int length, System.Runtime.CompilerServices.StrongBox<int> spans) : MemoryManager<byte>
-    {
-        public override Span<byte> GetSpan()
-        {
-            spans.Value++;
-            return bytes.AsSpan(start, length);
-        }
-
-        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
-
-        public override void Unpin()
-        {
-        }
-
-        protected override void Dispose(bool disposing)
-        {
         }
     }
 

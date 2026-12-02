@@ -369,18 +369,19 @@ public class ZstandardFrameTests
         var processor = V4Options.Default.WithZstandardFrame(3).MessageProcessor!;
         Assert.True(processor.DefinesMessageBoundaries);
 
-        long position = 0;
+        // walked is where the walk stands in the message, state the walker's phase and the header's flag
+        long walked = 0;
+        long state = 0;
         var previous = 0L;
         for (var delivered = 1; delivered < bytes.Length; delivered++)
         {
-            Assert.False(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(bytes, 0, delivered), ref position, out var lowerBound));
+            Assert.False(processor.Walk(new ReadOnlySequence<byte>(bytes, 0, delivered), ref walked, ref state, out var lowerBound));
             Assert.True(lowerBound > delivered);
-            var offset = position & ((1L << 56) - 1); // the bits above carry the walker's phase and the header flag
-            Assert.True(offset >= previous);
-            Assert.True(delivered - offset <= 3 || delivered < 6, $"position {offset} lags {delivered} bytes");
-            previous = offset;
+            Assert.True(walked >= previous);
+            Assert.True(delivered - walked <= 3 || delivered < 6, $"the walk at {walked} lags {delivered} bytes");
+            previous = walked;
         }
-        Assert.True(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(bytes), ref position, out var length));
+        Assert.True(processor.Walk(new ReadOnlySequence<byte>(bytes), ref walked, ref state, out var length));
         Assert.Equal(bytes.Length, length);
 
         // and the stateless call agrees
@@ -402,27 +403,29 @@ public class ZstandardFrameTests
         var all = bytes.ToArray();
         var processor = V4Options.Default.WithZstandardFrame(3).MessageProcessor!;
 
-        long position = 0;
+        long walked = 0;
+        long state = 0;
         var previous = 0L;
         for (var delivered = 1; delivered < all.Length; delivered++)
         {
-            Assert.False(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all, 0, delivered), ref position, out var lowerBound));
+            Assert.False(processor.Walk(new ReadOnlySequence<byte>(all, 0, delivered), ref walked, ref state, out var lowerBound));
             Assert.True(lowerBound > delivered);
-            var offset = position & ((1L << 56) - 1); // the bits above carry the walker's phase and the header flags
-            Assert.True(offset >= previous);
-            Assert.True(delivered - offset <= 8, $"position {offset} lags {delivered} bytes");
-            previous = offset;
+            Assert.True(walked >= previous);
+            Assert.True(delivered - walked <= 8, $"the walk at {walked} lags {delivered} bytes");
+            previous = walked;
         }
-        Assert.True(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all), ref position, out var length));
+        Assert.True(processor.Walk(new ReadOnlySequence<byte>(all), ref walked, ref state, out var length));
         Assert.Equal(all.Length, length);
         Assert.True(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all), out var whole));
         Assert.Equal(all.Length, whole);
 
-        // a position left in the prefix by a shorter delivery is a valid starting point for the whole message
+        // a walk left in the prefix by a shorter delivery is a valid starting point for the whole message
         long midway = 0;
-        Assert.False(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all, 0, 8 * 1000 + 3), ref midway, out _));
+        long midwayState = 0;
+        Assert.False(processor.Walk(new ReadOnlySequence<byte>(all, 0, 8 * 1000 + 3), ref midway, ref midwayState, out _));
         Assert.Equal(8 * 1000, midway);
-        Assert.True(processor.TryFindMessageEnd(new ReadOnlySequence<byte>(all), ref midway, out var resumed));
+        Assert.Equal(0, midwayState); // still in front of the frame header
+        Assert.True(processor.Walk(new ReadOnlySequence<byte>(all), ref midway, ref midwayState, out var resumed));
         Assert.Equal(all.Length, resumed);
     }
 

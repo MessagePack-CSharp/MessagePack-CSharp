@@ -83,15 +83,17 @@ public abstract class MessagePackMessageProcessor
     }
 
     /// <summary>
-    /// <see cref="TryFindMessageEnd(in ReadOnlySequence{byte}, out long)"/> with a walk position the serializer keeps
-    /// between reads of the same message: <paramref name="position"/> is 0 when a message starts, and on every later
-    /// read of that message (the buffer has grown at its end, never moved) it is whatever the processor left there.
-    /// A processor that stores how far it has walked and resumes from there makes a message's boundary search cost
-    /// its size once, instead of once per read (the frame processors do; a frame of many small blocks received in
-    /// small reads would otherwise re-walk its headers quadratically). The default ignores the position and walks
-    /// from the start.
+    /// <see cref="TryFindMessageEnd(in ReadOnlySequence{byte}, out long)"/> as a walk the serializer keeps between reads
+    /// of the same message, so that a message's boundary search costs its size once instead of once per read (a frame
+    /// of many small blocks received in small reads would otherwise walk its headers again on every read).
+    /// <paramref name="walked"/> is how many bytes from the start of the message the processor is done with, and
+    /// <paramref name="state"/> is the processor's own value; both are 0 when a message starts and on every later read
+    /// of that message are what the processor left there. <paramref name="buffer"/> is the message from
+    /// <paramref name="walked"/> on (empty while the message has not reached that far), so the processor never looks at,
+    /// nor walks past, what it has finished with. <paramref name="length"/> counts from the start of the message, as in
+    /// the other overload. The default keeps no walk: it leaves both at 0 and is handed the whole message every time.
     /// </summary>
-    public virtual bool TryFindMessageEnd(in ReadOnlySequence<byte> buffer, ref long position, out long length)
+    public virtual bool TryFindMessageEnd(in ReadOnlySequence<byte> buffer, ref long walked, ref long state, out long length)
     {
         return TryFindMessageEnd(in buffer, out length);
     }

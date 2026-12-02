@@ -658,6 +658,45 @@ public class AsyncDeserializeTests
         }
     }
 
+    // The same for a container frame, whose boundary the processor walks: the processor is handed the message from where
+    // its walk stands, sliced at a position kept from the read before, so neither it nor the serializer passes the
+    // segments in front again. Reaching the walk's offset from the message's first segment on every read cost a step
+    // for each buffered segment: 60 MB of empty skippable frames at 4095 bytes a read took 1.3 seconds, 480 MB under
+    // a raised cap 151 seconds (and 84 seconds for 60 MB at 64 bytes a read before the walk kept a position at all).
+    // 1,000 empty skippable frames in front of the frame, 7 bytes a read: the walk stands in another segment on
+    // almost every read, and with the history cut any way back to it from the start throws.
+    [Theory]
+    [InlineData("lz4", "single")]
+    [InlineData("lz4", "messages")]
+    [InlineData("zstd", "single")]
+    [InlineData("zstd", "messages")]
+    public async Task IncompleteFrame_ResumesTheBoundaryWalkWhereItStood_NoWalkFromStart(string codec, string api)
+    {
+        var options = codec == "lz4" ? Options.WithLz4Frame() : Options.WithZstandardFrame();
+        var value = Enumerable.Range(0, 2_000).ToArray();
+        var frame = MessagePackSerializer.Serialize(value, options);
+        var bytes = new byte[8 * 1_000 + frame.Length];
+        for (var i = 0; i < 1_000; i++)
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(i * 8), 0x184D2A50); // an empty skippable frame
+        }
+        frame.CopyTo(bytes, 8 * 1_000);
+
+        if (api == "single")
+        {
+            Assert.Equal(value, await MessagePackSerializer.DeserializeAsync<int[]>(new LockStepReader(bytes, 7, cutHistory: true), options));
+        }
+        else
+        {
+            var seen = new List<int[]>();
+            await foreach (var message in MessagePackSerializer.DeserializeMessagesAsync<int[]>(new LockStepReader(bytes, 7, cutHistory: true), options))
+            {
+                seen.Add(message);
+            }
+            Assert.Equal([value], seen);
+        }
+    }
+
     // Every ReadAsync appends exactly one segment of chunk bytes to a stable segment chain (the shape the built-in
     // Pipe and StreamPipeReader have, at a far smaller segment size), and reports completion once all bytes are out.
     sealed class LockStepReader(byte[] bytes, int chunk, bool cutHistory = false) : PipeReader

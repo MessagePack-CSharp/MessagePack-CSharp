@@ -320,7 +320,7 @@ public sealed class ZstandardFrameProcessor : MessagePackMessageProcessor
     public override bool TryFindMessageEnd(in ReadOnlySequence<byte> buffer, out long length) => ZstandardFrameWalker.TryFindEnd(in buffer, out length);
 
     /// <inheritdoc/>
-    public override bool TryFindMessageEnd(in ReadOnlySequence<byte> buffer, ref long position, out long length) => ZstandardFrameWalker.TryFindEnd(in buffer, ref position, out length);
+    public override bool TryFindMessageEnd(in ReadOnlySequence<byte> buffer, ref long walked, ref long state, out long length) => ZstandardFrameWalker.TryFindEnd(in buffer, ref walked, ref state, out length);
 }
 
 // The codec behind the processor: cached contexts and the one-frame compress / decompress calls.
@@ -583,47 +583,40 @@ static class ZstandardFrameWalker
 
     public static bool TryFindEnd(in ReadOnlySequence<byte> buffer, out long length)
     {
-        long position = 0;
-        return TryFindEnd(in buffer, ref position, out length);
+        long walked = 0;
+        long state = 0;
+        return TryFindEnd(in buffer, ref walked, ref state, out length);
     }
 
-    // position: where the previous call over the same message stopped (0 for a fresh walk), so that nothing is walked
-    // twice: neither the block headers of a frame received in small reads, nor the skippable frames in front of it
-    // (re-walking either on every read costs reads x headers; 160,000 empty skippable frames arriving 64 bytes at a
-    // time took 11 seconds). Before the frame header has been read it is the offset of the next magic number. After,
-    // it is the offset of the next block header with InFrame set and the one header fact the block walk needs (the
-    // content checksum flag) in the bits above the offset, so the header is not read again either. OffsetOf gives the
-    // offset in both phases.
+    // The walk kept between the reads of one message (0 and 0 for a fresh one), so that nothing is walked twice:
+    // neither the block headers of a frame received in small reads, nor the skippable frames in front of it
+    // (walking either again on every read costs reads x headers; 160,000 empty skippable frames arriving 64 bytes at a
+    // time took 11 seconds). walked is the offset in the message of the header the walk stands in front of: before the
+    // frame header has been read the next magic number, after it the next block header. The buffer starts there.
+    // state is 0 before the frame header, and after it InFrame with the one header fact the block walk needs (the
+    // content checksum flag), so the header is not read again either.
     const long InFrame = 1L << 62;
-    const int FrameFlagsShift = 56;
-    const long OffsetMask = (1L << FrameFlagsShift) - 1;
 
-    /// <summary>The byte offset a walk position stands at, without the phase and flag bits.</summary>
-    public static long OffsetOf(long position) => position & OffsetMask;
-
-    public static bool TryFindEnd(in ReadOnlySequence<byte> buffer, ref long position, out long length)
+    public static bool TryFindEnd(in ReadOnlySequence<byte> buffer, ref long walked, ref long state, out long length)
     {
-        var reader = new FrameHeaderReader(in buffer, OffsetOf(position));
+        // offsets count from the start of the message; the buffer's first byte is the message's byte at `origin`
+        var origin = walked;
+        var reader = new FrameHeaderReader(in buffer);
         Span<byte> scratch = stackalloc byte[4];
-        long offset;
+        var offset = walked;
         bool contentChecksum;
-        if ((position & InFrame) != 0)
+        if ((state & InFrame) != 0)
         {
             // resume at the block header the previous call stopped in front of
-            contentChecksum = ((position >> FrameFlagsShift) & 1) != 0;
-            offset = position & OffsetMask;
+            contentChecksum = (state & 1) != 0;
         }
         else
         {
             // resume at the magic number the previous call stopped in front of
-            offset = position;
             while (true)
             {
-                if (offset <= OffsetMask)
-                {
-                    position = offset;
-                }
-                if (!reader.TryRead(offset, scratch))
+                walked = offset;
+                if (!reader.TryRead(offset - origin, scratch))
                 {
                     length = offset + 4;
                     return false;
@@ -631,7 +624,7 @@ static class ZstandardFrameWalker
                 var magic = BinaryPrimitives.ReadUInt32LittleEndian(scratch);
                 if ((magic & SkippableMask) == SkippableMagic)
                 {
-                    if (!reader.TryRead(offset + 4, scratch))
+                    if (!reader.TryRead(offset + 4 - origin, scratch))
                     {
                         length = offset + 8;
                         return false;
@@ -649,7 +642,7 @@ static class ZstandardFrameWalker
             // frame header: descriptor byte, then optional window descriptor (absent for single-segment frames),
             // dictionary id (0/1/2/4) and frame content size (0/1/2/4/8)
             Span<byte> descriptor = stackalloc byte[1];
-            if (!reader.TryRead(offset + 4, descriptor))
+            if (!reader.TryRead(offset + 4 - origin, descriptor))
             {
                 length = offset + 5;
                 return false;
@@ -665,17 +658,14 @@ static class ZstandardFrameWalker
             var dictionaryIdBytes = (fhd & 0x03) switch { 0 => 0, 1 => 1, 2 => 2, _ => 4 };
             offset += 5 + (singleSegment ? 0 : 1) + dictionaryIdBytes + contentSizeBytes;
         }
-        var inFrame = InFrame | ((contentChecksum ? 1L : 0L) << FrameFlagsShift);
+        state = InFrame | (contentChecksum ? 1L : 0L);
 
         // blocks: 3-byte header = last flag (bit 0), type (bits 1-2), size (bits 3-23); an RLE block carries one byte
         Span<byte> blockHeader = stackalloc byte[3];
         while (true)
         {
-            if (offset <= OffsetMask)
-            {
-                position = inFrame | offset;
-            }
-            if (!reader.TryRead(offset, blockHeader))
+            walked = offset;
+            if (!reader.TryRead(offset - origin, blockHeader))
             {
                 length = offset + 3;
                 return false;
@@ -696,13 +686,14 @@ static class ZstandardFrameWalker
             }
         }
         length = offset;
-        return offset <= buffer.Length;
+        return offset <= origin + buffer.Length;
     }
 }
 
 // Forward-only reader for the header walk. ReadOnlySequence.Slice starts from the first segment on every call, which
 // would make a walk over many block headers in a many-segment pipe buffer cost blocks x segments; this keeps the
-// segment it is in and only moves forward, so offsets must not decrease between calls.
+// segment it is in and only moves forward, so offsets must not decrease between calls. Its buffer starts where the
+// walk stands (the serializer slices it there), so a resumed walk has no segments in front of it to pass.
 ref struct FrameHeaderReader
 {
     readonly ReadOnlySequence<byte> buffer;
@@ -710,43 +701,12 @@ ref struct FrameHeaderReader
     long segmentStart;
     SequencePosition next;
 
-    // from: the offset of the first read, where a resumed walk stopped. The reader starts on the segment that holds
-    // it instead of reaching it from the first one, a TryGet for every segment in front: the walk position saved the
-    // headers already seen, not the way back to them, so every read of a message cost its buffered segments once
-    // more (60 MB of empty skippable frames arriving 64 bytes at a time, 15,000 segments: 84 seconds). A walk stops
-    // where the read before ran out of bytes, which is in the last segment unless this read began a new one, and
-    // that one is reached directly. Otherwise the segments' links are followed, which is still one step for each
-    // segment in front but touches nothing of it except its index. (The same reader as Lz4FrameProcessor's.)
-    public FrameHeaderReader(in ReadOnlySequence<byte> buffer, long from)
+    public FrameHeaderReader(in ReadOnlySequence<byte> buffer)
     {
         this.buffer = buffer;
         segment = default;
         segmentStart = 0;
         next = buffer.Start;
-        if (from <= 0 || from >= buffer.Length || buffer.IsSingleSegment
-            || !System.Runtime.InteropServices.SequenceMarshal.TryGetReadOnlySequenceSegment(buffer, out var first, out var firstIndex, out var last, out var lastIndex))
-        {
-            return;
-        }
-
-        var origin = first.RunningIndex + firstIndex; // offset 0 in the segments' own count
-        var target = origin + from;
-        var current = last;
-        if (target < last.RunningIndex)
-        {
-            current = first;
-            while (current != last && current.Next is { } following && following.RunningIndex <= target)
-            {
-                current = following;
-            }
-        }
-        if (current == first || (current != last && current.Next == null))
-        {
-            return; // in the first segment, or a chain that does not reach its end: read from the start as before
-        }
-        segment = current == last ? current.Memory.Span.Slice(0, lastIndex) : current.Memory.Span;
-        segmentStart = current.RunningIndex - origin;
-        next = current == last ? default : new SequencePosition(current.Next, 0);
     }
 
     // false when the sequence ends before offset + destination.Length
