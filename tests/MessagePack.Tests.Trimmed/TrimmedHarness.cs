@@ -15,6 +15,13 @@ static class Chains
         new GenericEnumAsStringFormatterFactory(ignoreCase: true),
         MessagePackFormatterFactory.Default));
 
+    // No reflection tier behind the generated one: a [MessagePackObject] type the generated tier fails to serve is
+    // an error here instead of the same bytes from the reflection formatter.
+    public static readonly MessagePackSerializerOptions WithoutReflection = new(MessagePackFormatterFactory.Combine(
+        SourceGeneratedFormatterFactory.Instance,
+        BuiltInFormatterFactory.Instance,
+        GenericFormatterFactory.Instance));
+
     public static readonly MessagePackSerializerOptions Typeless = new(MessagePackFormatterFactory.Default.WithTypeless(
         TypelessTypeLoader.AllowedTypes(typeof(System.Collections.ArrayList), typeof(int), typeof(string))));
 }

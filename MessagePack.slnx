@@ -36,6 +36,7 @@
     <Project Path="tests/MessagePack.Tests.LazyModuleTypes/MessagePack.Tests.LazyModuleTypes.csproj" />
     <Project Path="tests/MessagePack.Tests.NativeAot/MessagePack.Tests.NativeAot.csproj" />
     <Project Path="tests/MessagePack.Tests.Trimmed/MessagePack.Tests.Trimmed.csproj" />
+    <Project Path="tests/MessagePack.Tests.Trimmed.GeneratedTypes/MessagePack.Tests.Trimmed.GeneratedTypes.csproj" />
     <Project Path="tests/MessagePack.Tests.Trimmed.V3Library/MessagePack.Tests.Trimmed.V3Library.csproj" />
     <Project Path="tests/MessagePack.Tests.Net8/MessagePack.Tests.Net8.csproj" />
     <Project Path="tests/MessagePack.Tests.Net9/MessagePack.Tests.Net9.csproj" />

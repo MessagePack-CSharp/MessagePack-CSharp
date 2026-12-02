@@ -130,9 +130,12 @@ public sealed class SourceGeneratedFormatterFactory : MessagePackFormatterFactor
     // RuntimeFeature.IsDynamicCodeSupported, which told Native AOT apart from the JIT but not a JIT run of the AOT
     // chain from a JIT run of the Default chain: DefaultAot passed every test on the JIT and failed in the published
     // app. Here the chain decides (closeOpenGenerics), and the trimmer sees RegisterOpenGeneric's constructor
-    // requirement instead of a suppression.
+    // requirement, which is what keeps the constructor. The requirement does not survive the dictionary the definition
+    // is stored in, so ILLink (a trimmed build that keeps the JIT) still reports the Activator call: that is the IL2067
+    // suppression, and MessagePack.Tests.Trimmed runs this closing in a trimmed publish.
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "only Instance closes; Default and DotNetOptimized, which compose it, carry RequiresDynamicCode, DefaultAot composes AotInstance, and a Native AOT runtime returns null through the IsDynamicCodeSupported guard")]
     [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the open formatter definition arrives through RegisterOpenGeneric, whose parameter requires the public parameterless constructor; its type arguments are the value type's own arguments, rooted by the caller")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "the closed formatter's parameterless constructor is its open definition's, kept by RegisterOpenGeneric's parameter; the definition reaches here through a dictionary, which drops the annotation")]
     object? CloseOpenGeneric(Type type, Type writeBufferType, Type readBufferType)
     {
         if (!closeOpenGenerics || !type.IsConstructedGenericType

@@ -11,7 +11,8 @@
 		     are in play, and the trimmer removes whatever only reflection reaches. Neither Native AOT project sees
 		     it: MessagePack.Tests.NativeAot runs the AOT chain, which has no run-time tier, and
 		     MessagePack.AotCompatibilityTest roots every assembly, so nothing is ever removed there.
-		     No source generator on purpose, so every type lands on the run-time tiers. The tests also run under
+		     No source generator on purpose, so every type lands on the run-time tiers (the two helper assemblies
+		     are the exceptions: one built with the generator, one against v3's annotations). The tests also run under
 		     the JIT (dotnet test / IDE), where they only check the known answers; publish with
 		     `dotnet publish -c Release` and run the produced exe for the trimmed verification.
 		     TrimMode is full, the strictest setting (Blazor's default, partial, trims MessagePack just the same,
@@ -39,6 +40,7 @@
 		     read "MessagePack.Annotations, Version=3.1.8.0" and bind to the shim's forwarders and legacy attributes -->
 		<ProjectReference Include="..\..\src\MessagePack.Annotations\MessagePack.Annotations.csproj" />
 		<ProjectReference Include="..\MessagePack.Tests.Trimmed.V3Library\MessagePack.Tests.Trimmed.V3Library.csproj" />
+		<ProjectReference Include="..\MessagePack.Tests.Trimmed.GeneratedTypes\MessagePack.Tests.Trimmed.GeneratedTypes.csproj" />
 	</ItemGroup>
 
 </Project>
