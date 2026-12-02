@@ -10,6 +10,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)</Target>
+    <Left>lib/net10.0/MessagePack.dll</Left>
+    <Right>lib/net10.0/MessagePack.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:MessagePack.StringInterningFormatterFactory.#ctor(System.Collections.Generic.HashSet{System.String})</Target>
     <Left>lib/net10.0/MessagePack.dll</Left>
     <Right>lib/net10.0/MessagePack.dll</Right>
@@ -24,6 +31,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)</Target>
+    <Left>lib/net11.0/MessagePack.dll</Left>
+    <Right>lib/net11.0/MessagePack.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:MessagePack.StringInterningFormatterFactory.#ctor(System.Collections.Generic.HashSet{System.String})</Target>
     <Left>lib/net11.0/MessagePack.dll</Left>
     <Right>lib/net11.0/MessagePack.dll</Right>
@@ -38,6 +52,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)</Target>
+    <Left>lib/net9.0/MessagePack.dll</Left>
+    <Right>lib/net9.0/MessagePack.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:MessagePack.StringInterningFormatterFactory.#ctor(System.Collections.Generic.HashSet{System.String})</Target>
     <Left>lib/net9.0/MessagePack.dll</Left>
     <Right>lib/net9.0/MessagePack.dll</Right>
@@ -45,7 +66,21 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)</Target>
+    <Left>lib/netstandard2.0/MessagePack.dll</Left>
+    <Right>lib/netstandard2.0/MessagePack.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:MessagePack.Formatters.StringInterningFormatter`2.#ctor(System.Collections.Generic.HashSet{System.String})</Target>
+    <Left>lib/netstandard2.1/MessagePack.dll</Left>
+    <Right>lib/netstandard2.1/MessagePack.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)</Target>
     <Left>lib/netstandard2.1/MessagePack.dll</Left>
     <Right>lib/netstandard2.1/MessagePack.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
