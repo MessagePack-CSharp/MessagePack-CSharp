@@ -67,9 +67,10 @@ public sealed class MessagePackFormatterResolver
     /// Whether formatters that build hash-based collections such as Dictionary and HashSet use an equality comparer resistant to hash-flooding attacks.
     /// Covered keys: bool, char, the integer types including nint/nuint, enums, TimeSpan, Guid, DateOnly, TimeOnly, Int128, UInt128, their Nullable forms (except Nullable of an enum),
     /// and string (on .NET 9+ the runtime's own randomized string hashing already applies, so string keeps the default comparer). A key of any other type
-    /// uses its own GetHashCode: a user-defined key type should hash with HashCode.Combine (randomized per process), or the collection's factory should
-    /// be composed with an explicit comparer. Only the exact BCL collection types are protected; a derived collection class, Hashtable, or a type the
-    /// generic tier constructs through a constructor is built with the default comparer.
+    /// (a tuple, KeyValuePair, Version, BigInteger, a user-defined type) uses its own GetHashCode and is not protected, whatever that is built from:
+    /// HashCode.Combine is seeded per process, but keys that collide under every seed can be computed. For such a key, compose the collection's factory
+    /// with an explicit comparer, or give the member an instance that carries one. Only the exact BCL collection types are protected; a derived
+    /// collection class, Hashtable, or a type the generic tier constructs through a constructor is built with the default comparer.
     /// </summary>
     public bool HashFloodingResistant { get; init; } = true;
 

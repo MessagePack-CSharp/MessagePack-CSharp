@@ -666,6 +666,8 @@ The default configuration is the one meant for untrusted data. There is no separ
 
 Independently of `MaxDepth`, nesting that would exhaust the thread's stack throws `MessagePackSerializationException` instead of crashing the process. That check is sized for frames of a few kilobytes: a generated type with many or large members asks for stack at every level, but a value type of several kilobytes that another formatter carries through every level (a collection or a tuple of it, a formatter of your own, or a type the data names under `LoadAnyType`) is not covered.
 
+The hash-flooding protection covers the keys the library can hash itself: the primitive, date and time types, `decimal`, `Guid`, enums, `object` and `string`. A tuple, `KeyValuePair`, `Version`, `BigInteger` or a key type of your own hashes with its own `GetHashCode` and is not protected, whatever that is built from (`HashCode.Combine` is seeded per process, but keys that collide under every seed can be computed). Give such a collection a comparer of your own (a member initialized with one keeps it), or do not key a collection read from untrusted data by it.
+
 Some features are deliberately not part of the default configuration, because they act on names supplied by the data:
 
 * `System.Type`, `ExpandoObject`, `CultureInfo` and `TimeZoneInfo` have to be enabled by composing their factory (`TypeFormatterFactory`, `ExpandoObjectFormatterFactory`, `CultureInfoFormatterFactory`, `TimeZoneInfoFormatterFactory`) before the default one. Enable them for trusted data only.

@@ -16,6 +16,44 @@ namespace MessagePack.Tests;
 // FrameWalkerDifferentialTests (Walkers_ReachTheirResumePointWithoutVisitingTheSegmentsInFront).
 public class GaSecurityReviewRegressionTests
 {
+    // ---- A1: keys the hash-flooding comparers do not cover ----
+    // A tuple, a KeyValuePair, a Version, a user-defined struct or record hashes with its own GetHashCode, and the
+    // documentation said to build that from HashCode.Combine. It is seeded per process, but keys that collide under
+    // every seed can be computed: 200,000 crafted (int, int) keys had 2 distinct hash codes, and 100,000 of them
+    // (1.17 MB) took 6.9 seconds to read into a Dictionary. Such a key is not the serializer's to protect; the
+    // documentation says so now and names the two ways to give the collection a comparer, which are held here.
+
+    sealed class PairComparer : IEqualityComparer<(int, int)>
+    {
+        public bool Equals((int, int) x, (int, int) y) => x == y;
+
+        public int GetHashCode((int, int) pair) => pair.Item1 * 31 + pair.Item2;
+    }
+
+    [Fact]
+    public void UnprotectedKey_KeepsTheComparerItIsGiven()
+    {
+        byte[] payload = [0x81, 0x92, 0x01, 0x02, 0x03]; // { (1, 2): 3 }
+
+        // a member initialized with a comparer is refilled in place
+        var comparer = new PairComparer();
+        var holder = new GaPairHolder(comparer);
+        var map = holder.Map;
+        V4.Deserialize([0x91, .. payload], ref holder);
+        Assert.Same(map, holder.Map);
+        Assert.Same(comparer, holder.Map.Comparer);
+        Assert.Equal(3, holder.Map[(1, 2)]);
+
+        // the collection's factory, composed ahead of the default chain
+        var options = new V4Options([new Formatters.DictionaryFormatterFactory<(int, int), int>(comparer), MessagePackFormatterFactory.Default]);
+        var read = V4.Deserialize<Dictionary<(int, int), int>>(payload, options)!;
+        Assert.Same(comparer, read.Comparer);
+        Assert.Equal(3, read[(1, 2)]);
+
+        // without either, the key's own GetHashCode: nothing of the serializer's
+        Assert.Same(EqualityComparer<(int, int)>.Default, V4.Deserialize<Dictionary<(int, int), int>>(payload)!.Comparer);
+    }
+
     // ---- A2: the typeless name cache asked ConcurrentDictionary for its Count on every miss ----
     // AllowedTypes takes any assembly suffix on a registered name, so one 18 KB message of 1024 spellings of one allowed
     // type fills the cache. From then on a spelling that is not in it (a legitimate writer's whose type had not been
@@ -557,6 +595,23 @@ public class GaSecurityReviewRegressionTests
 
         public override void Complete(Exception? exception = null) => inner.Complete(exception);
     }
+}
+
+[MessagePackObject]
+public partial class GaPairHolder
+{
+    public GaPairHolder()
+        : this(null)
+    {
+    }
+
+    public GaPairHolder(IEqualityComparer<(int, int)>? comparer)
+    {
+        Map = new Dictionary<(int, int), int>(comparer);
+    }
+
+    [Key(0)]
+    public Dictionary<(int, int), int> Map { get; set; }
 }
 
 public enum GaByteColor : byte
