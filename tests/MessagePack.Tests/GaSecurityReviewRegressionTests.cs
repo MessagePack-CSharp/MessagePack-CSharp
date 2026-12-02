@@ -597,8 +597,10 @@ public class GaSecurityReviewRegressionTests
     }
 }
 
+// internal: GeneratorReflectionParitySweepTests sweeps the visible annotated types, and spells the bytes as JSON for
+// its message before it compares them, which a map keyed by a tuple cannot be
 [MessagePackObject]
-public partial class GaPairHolder
+internal partial class GaPairHolder
 {
     public GaPairHolder()
         : this(null)

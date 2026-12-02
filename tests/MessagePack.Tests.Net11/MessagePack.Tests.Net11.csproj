@@ -30,6 +30,8 @@
 
   <ItemGroup>
     <Compile Include="..\MessagePack.Tests\ZstandardFrameTests.cs" Link="ZstandardFrameTests.cs" />
+    <!-- the serializer's side of a processor's boundary walk, which ZstandardFrameTests drives itself -->
+    <Compile Include="..\MessagePack.Tests\BoundaryWalkTestExtensions.cs" Link="BoundaryWalkTestExtensions.cs" />
   </ItemGroup>
 
 </Project>
