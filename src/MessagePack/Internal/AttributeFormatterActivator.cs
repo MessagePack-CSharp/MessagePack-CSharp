@@ -53,7 +53,7 @@ internal static class AttributeFormatterActivator
 
 #if NET9_0_OR_GREATER
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "callers are gated by RequiresDynamicCode at factory acquisition; the caller has already opted into dynamic code")]
-    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute in user code, which roots it; same RequiresUnreferencedCode gate")]
+    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute, whose Type parameter keeps its public constructors (the closed type's constructors are its open definition's); same RequiresUnreferencedCode gate")]
     internal static object Create<TWriteBuffer, TReadBuffer>(object attribute, Type valueType, string subject)
         where TWriteBuffer : struct, IWriteBuffer, allows ref struct
         where TReadBuffer : struct, IReadBuffer, allows ref struct
@@ -85,7 +85,7 @@ internal static class AttributeFormatterActivator
 #endif
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "callers are gated by RequiresDynamicCode at factory acquisition; the caller has already opted into dynamic code")]
-    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute in user code, which roots it; same RequiresUnreferencedCode gate")]
+    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute, whose Type parameter keeps its public constructors (the closed type's constructors are its open definition's); same RequiresUnreferencedCode gate")]
     internal static object Create(object attribute, Type valueType, Type writeBufferType, Type readBufferType, string subject)
     {
         var (formatterType, arguments) = Read(attribute, subject);
@@ -130,7 +130,7 @@ internal static class AttributeFormatterActivator
         public override object? CreateFormatter<TWriteBuffer, TReadBuffer>(Type type) => CreateFormatter(typeof(TWriteBuffer), typeof(TReadBuffer), type);
 
         [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "callers are gated by RequiresDynamicCode at factory acquisition; the caller has already opted into dynamic code")]
-        [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute in user code, which roots it; same RequiresUnreferencedCode gate")]
+        [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "the formatter type comes from a [MessagePackFormatter] attribute, whose Type parameter keeps its public constructors (the closed type's constructors are its open definition's); same RequiresUnreferencedCode gate")]
         public override object? CreateFormatter(Type writeBufferType, Type readBufferType, Type valueType)
         {
             if (writeBufferType.IsByRefLike || readBufferType.IsByRefLike)
@@ -326,8 +326,8 @@ internal static class AttributeFormatterActivator
             : Convert.ChangeType(argument, target, System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "the constructed type comes from a [MessagePackFormatter] attribute in user code, which roots its constructors; same RequiresUnreferencedCode gate")]
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "same [MessagePackFormatter]-rooted type as above; GetConstructors only runs on the failure path to build the error message")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "the constructed type comes from a [MessagePackFormatter] attribute, whose Type parameter carries DynamicallyAccessedMembers(PublicConstructors); the value arrives through a reflection read of the attribute, which the analysis cannot follow")]
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "same [MessagePackFormatter]-named type as above, its public constructors kept by the attribute's Type parameter")]
     static object CreateInstance(Type type, object?[] arguments, string subject)
     {
         // the generator's overload choice, so that a member served through reflection takes the same constructor

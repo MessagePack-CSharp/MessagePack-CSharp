@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace MessagePack;
 
 /// <summary>
@@ -214,23 +216,29 @@ public class MessagePackKnownTypeAttribute : Attribute
 /// or at a formatter type left open over the buffer pair, such as <c>typeof(MyFormatter&lt;,&gt;)</c>.
 /// A type-level annotation requires the source generator. A member-level annotation is honored by the reflection formatters as well.
 /// </summary>
+/// <remarks>
+/// The reflection formatters construct the named type through its public constructors, so the type carries
+/// <see cref="DynamicallyAccessedMembersAttribute"/>: a <c>typeof</c> in an attribute keeps the type and not its
+/// constructors, and a trimmed application would otherwise fail with "no accessible constructor".
+/// </remarks>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Field | AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
 public class MessagePackFormatterAttribute : Attribute
 {
     /// <summary>Factory type, or open formatter type, that provides the formatter.</summary>
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
     public Type FactoryType { get; }
 
     /// <summary>Constructor arguments passed to <see cref="FactoryType"/>, or null.</summary>
     public object?[]? Arguments { get; }
 
     /// <summary>Uses <paramref name="factoryType"/> with its parameterless constructor.</summary>
-    public MessagePackFormatterAttribute(Type factoryType)
+    public MessagePackFormatterAttribute([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type factoryType)
     {
         this.FactoryType = factoryType ?? throw new ArgumentNullException(nameof(factoryType));
     }
 
     /// <summary>Uses <paramref name="factoryType"/>, constructed with <paramref name="arguments"/>.</summary>
-    public MessagePackFormatterAttribute(Type factoryType, params object?[]? arguments)
+    public MessagePackFormatterAttribute([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type factoryType, params object?[]? arguments)
     {
         this.FactoryType = factoryType ?? throw new ArgumentNullException(nameof(factoryType));
         this.Arguments = arguments;
@@ -244,7 +252,7 @@ public class MessagePackFormatterAttribute : Attribute
 /// Not available on the netstandard builds.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum | AttributeTargets.Field | AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-public sealed class MessagePackFormatterAttribute<TFactory> : MessagePackFormatterAttribute
+public sealed class MessagePackFormatterAttribute<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFactory> : MessagePackFormatterAttribute
     where TFactory : MessagePackFormatterFactory
 {
     /// <summary>Uses <typeparamref name="TFactory"/> with its parameterless constructor.</summary>

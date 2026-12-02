@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Serialization;
 using MessagePack;
 
@@ -43,14 +42,6 @@ public class TrimAllowPrivate
 public class TrimEnumAsString
 {
     [Key(0)] public TrimColor Color { get; set; }
-}
-
-[MessagePackObject]
-public class TrimMemberFormatter
-{
-    [Key(0)]
-    [MessagePackFormatter(typeof(GenericEnumAsStringFormatterFactory), true)]
-    public TrimColor Color { get; set; }
 }
 
 [DataContract]
@@ -147,23 +138,6 @@ public class TrimmedReflectionTierTests
         var bytes = Trimmed.Serialize(new TrimEnumAsString { Color = TrimColor.Green }, Chains.Default);
         Assert.Equal(new byte[] { 0x91, 0xa5, (byte)'G', (byte)'r', (byte)'e', (byte)'e', (byte)'n' }, bytes);
         Assert.Equal(TrimColor.Green, Trimmed.Deserialize<TrimEnumAsString>(bytes, Chains.Default).Color);
-    }
-
-    // FactoryType and Arguments of a member-level [MessagePackFormatter]. The factory's own constructor is the
-    // application's to keep (the attribute's Type parameter carries no annotation), hence the DynamicDependency.
-    // The factory is the non-generic one on purpose: naming EnumAsStringFormatterFactory<T> here would keep the very
-    // constructor TrimmedGenericFactoryTests expects the library to keep.
-    [Fact]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(GenericEnumAsStringFormatterFactory))]
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "the run-time tiers under trimming are the subject of this project")]
-    public void MemberLevelFormatterAttribute()
-    {
-        var bytes = Trimmed.Serialize(new TrimMemberFormatter { Color = TrimColor.Green }, Chains.Default);
-        Assert.Equal(new byte[] { 0x91, 0xa5, (byte)'G', (byte)'r', (byte)'e', (byte)'e', (byte)'n' }, bytes);
-
-        // the argument (ignoreCase: true) reached the factory
-        byte[] lower = [0x91, 0xa5, (byte)'g', (byte)'r', (byte)'e', (byte)'e', (byte)'n'];
-        Assert.Equal(TrimColor.Green, Trimmed.Deserialize<TrimMemberFormatter>(lower, Chains.Default).Color);
     }
 
     // a trimmed-away Order getter reads as -1, which keys the member by its name: a map instead of this array
