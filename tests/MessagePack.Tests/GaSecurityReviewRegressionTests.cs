@@ -365,6 +365,129 @@ public class GaSecurityReviewRegressionTests
         pipe.Reader.AdvanceTo(rest.Buffer.End);
     }
 
+    // On a completed reader examining changes nothing, every read returns at once there, so what the stream refuses
+    // is consumed: through the end of the message when that is known, to the end of the data when it is not (nothing
+    // can follow that would make those bytes a message). `01 93` and a closed pipe was 142,000 exceptions a second for
+    // a caller that enumerated again after each one.
+
+    [Theory]
+    [InlineData("0193", new[] { 1 })] // the stream ends inside an array
+    [InlineData("01C105", new[] { 1 })] // bytes that are no MessagePack: nothing behind them can be found either
+    [InlineData("01A16105C1", new[] { 1, 5 })] // a message of another type is consumed alone, the bytes that are no message with all that is left
+    [InlineData("C1", new int[0])]
+    public async Task MessageStream_CompletedReader_ConsumesWhatItRefuses_AndTheNextEnumerationEnds(string hex, int[] expected)
+    {
+        foreach (var segmented in new[] { false, true })
+        {
+            var bytes = Convert.FromHexString(hex);
+            var reader = PipeReader.Create(segmented ? OneBytePerSegment(bytes) : new ReadOnlySequence<byte>(bytes));
+            var (values, exceptions) = await EnumerateAgainAfterEachException<int>(reader, attempts: 10);
+            Assert.Equal(expected, values);
+            Assert.InRange(exceptions, 1, 2); // one for each thing refused, and then the enumeration ends
+            var rest = await reader.ReadAsync();
+            Assert.True(rest.IsCompleted);
+            Assert.True(rest.Buffer.IsEmpty);
+            reader.AdvanceTo(rest.Buffer.End);
+        }
+    }
+
+    [Fact]
+    public async Task MessageStream_CompletedReader_OverTheCap_ConsumesTheMessageAlone()
+    {
+        // the data is over the cap as a whole, so the completed reader is read through the boundary scan: 1, a bin of
+        // 5 bytes (7 with its header, the cap is 4), 2
+        var options = V4Options.Default with { MaxBufferedMessageSize = 4 };
+        byte[] bytes = [0x01, 0xC4, 0x05, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0x02];
+        var values = new List<int>();
+        var exceptions = 0;
+        var reader = PipeReader.Create(new ReadOnlySequence<byte>(bytes));
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                await foreach (var value in V4.DeserializeMessagesAsync<int>(reader, options))
+                {
+                    values.Add(value);
+                }
+                break;
+            }
+            catch (MessagePackSerializationException)
+            {
+                exceptions++;
+            }
+        }
+        Assert.Equal([1, 2], values);
+        Assert.Equal(1, exceptions);
+
+        // and bytes that are no message on that path: consumed to the end
+        reader = PipeReader.Create(new ReadOnlySequence<byte>([0x01, 0x02, 0x03, 0x04, 0x05, 0xC1, 0x06]));
+        values.Clear();
+        exceptions = 0;
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                await foreach (var value in V4.DeserializeMessagesAsync<int>(reader, options))
+                {
+                    values.Add(value);
+                }
+                break;
+            }
+            catch (MessagePackSerializationException)
+            {
+                exceptions++;
+            }
+        }
+        Assert.Equal([1, 2, 3, 4, 5], values);
+        Assert.Equal(1, exceptions);
+    }
+
+    [Fact]
+    public async Task MessageStream_OverASeekableStream_ThatEndsInsideAMessage_ConsumesItsEnd()
+    {
+        // the pipe over the stream has seen its end when the last message turns out to be cut short: a completed
+        // reader, so the cut-short bytes are consumed and not handed back, and the next enumeration finds nothing
+        var stream = new NonExposableMemoryStream([0x01, 0x93, 0x02]);
+        var values = new List<int>();
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () =>
+        {
+            await foreach (var value in V4.DeserializeMessagesAsync<int>(stream))
+            {
+                values.Add(value);
+            }
+        });
+        Assert.Equal([1], values);
+        Assert.Equal(3, stream.Position);
+        await foreach (var value in V4.DeserializeMessagesAsync<int>(stream))
+        {
+            values.Add(value);
+        }
+        Assert.Equal([1], values);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ElementStream_CompletedReader_ConsumesWhatItRefuses(bool segmented)
+    {
+        byte[] bytes = [0x93, 0x01, 0xC1, 0x05, 0x07]; // [1, <no MessagePack>, 5], 7
+        var reader = PipeReader.Create(segmented ? OneBytePerSegment(bytes) : new ReadOnlySequence<byte>(bytes));
+        var values = new List<int>();
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () =>
+        {
+            await foreach (var value in V4.DeserializeElementsAsync<int>(reader))
+            {
+                values.Add(value);
+            }
+        });
+        Assert.Equal([1], values);
+        // where the array ends cannot be known behind bytes that are no element: all of it is consumed
+        var rest = await reader.ReadAsync();
+        Assert.True(rest.IsCompleted);
+        Assert.True(rest.Buffer.IsEmpty);
+        reader.AdvanceTo(rest.Buffer.End);
+    }
+
     static ReadOnlySequence<byte> OneBytePerSegment(byte[] bytes)
     {
         var first = new GaSegment(bytes.AsMemory(0, 1), 0);

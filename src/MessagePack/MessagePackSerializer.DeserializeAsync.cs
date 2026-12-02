@@ -182,8 +182,13 @@ public static partial class MessagePackSerializer
         // are no message, a message over the cap, a stream that ends inside one) is examined to the end, as
         // DeserializeAsync does: handed back unexamined, a caller that caught the exception and enumerated again was
         // given the same bytes at once, forever (`01 c1` on an idle pipe: 214,000 exceptions a second).
+        // On a completed reader examining is not enough, every read returns at once there: what the stream refuses is
+        // consumed, through the end of the message when that is known and to the end of the data otherwise (nothing
+        // can follow that would make those bytes a message), so the enumeration after the exception reads what is
+        // left or ends (`01 93` and a closed pipe: 142,000 exceptions a second).
         var reading = false;
         var refused = false;
+        var completed = false;
         var consumed = 0L;
         ReadOnlySequence<byte> buffer = default;
         try
@@ -193,6 +198,7 @@ public static partial class MessagePackSerializer
                 var result = await pipeReader.ReadAsync(cancellationToken).ConfigureAwait(false);
                 buffer = result.Buffer;
                 reading = true;
+                completed = result.IsCompleted;
                 consumed = 0;
                 if (result.IsCanceled)
                 {
@@ -257,6 +263,12 @@ public static partial class MessagePackSerializer
                     if (messageEnd - batchStart > maxMessageSize)
                     {
                         refused = true;
+                        if (completed)
+                        {
+                            // its end is known: on a completed reader the message over the cap is consumed alone
+                            reading = false;
+                            pipeReader.AdvanceTo(rest.GetPosition(messageEnd - batchStart), buffer.End);
+                        }
                         MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(messageEnd - batchStart, maxMessageSize);
                     }
 
@@ -307,16 +319,36 @@ public static partial class MessagePackSerializer
         {
             if (reading)
             {
-                var position = buffer.GetPosition(consumed);
-                pipeReader.AdvanceTo(position, refused ? buffer.End : position);
+                HandBackUnfinishedRead(pipeReader, in buffer, consumed, refused, completed);
             }
         }
     }
 
-    // Where the value at the start of `tail` ends, for a value whose parse threw on the completed-reader path, which
-    // has no boundary of its own (the parser finds each one as it reads). A value the scanner can walk is consumed
-    // with its failure, as the scan path consumes it; bytes it cannot walk either (no MessagePack, or the stream ends
-    // inside the value) stay where they are, and the parse error is the one reported.
+    // The read a message or element stream is left in when it throws or its consumer leaves, with `consumed` bytes
+    // of it yielded. Not refused (the consumer left, or a cancellation): the rest goes back unexamined, the next read
+    // returns it at once. Refused on an open reader: examined to the end, the next read waits for new data. Refused
+    // on a completed reader: consumed to the end, there is no boundary to stop at and nothing more to wait for.
+    static void HandBackUnfinishedRead(PipeReader pipeReader, in ReadOnlySequence<byte> buffer, long consumed, bool refused, bool completed)
+    {
+        if (!refused)
+        {
+            pipeReader.AdvanceTo(buffer.GetPosition(consumed));
+        }
+        else if (completed)
+        {
+            pipeReader.AdvanceTo(buffer.End);
+        }
+        else
+        {
+            pipeReader.AdvanceTo(buffer.GetPosition(consumed), buffer.End);
+        }
+    }
+
+    // What is consumed with a value whose parse threw on the completed-reader path, which has no boundary of its own
+    // (the parser finds each one as it reads): `tail` starts at the value. A value the scanner can walk is consumed
+    // alone, as the scan path consumes it, and the next enumeration starts behind it. Bytes the scanner cannot walk
+    // either (no MessagePack, or the data ends inside the value) are consumed to the end: the reader is completed,
+    // so nothing can follow that would make them a value, and left in place every later read returned them again.
     static SequencePosition EndOfFailedValue(in ReadOnlySequence<byte> tail)
     {
         try
@@ -330,7 +362,7 @@ public static partial class MessagePackSerializer
         catch
         {
         }
-        return tail.Start;
+        return tail.End;
     }
 
     /// <summary>
@@ -368,9 +400,11 @@ public static partial class MessagePackSerializer
         var state = new DeserializeState(options.MaxDepth, 0);
         var produced = 0L;
         // the same early-exit guard as DeserializeMessagesAsync: a broken-out enumeration leaves the read
-        // advanced through the elements already yielded, unexamined, and data the stream refuses is examined to the end
+        // advanced through the elements already yielded, unexamined; data the stream refuses is examined to the end
+        // on an open reader and consumed on a completed one (see HandBackUnfinishedRead)
         var reading = false;
         var refused = false;
+        var completed = false;
         var consumed = 0L;
         ReadOnlySequence<byte> buffer = default;
         try
@@ -380,6 +414,7 @@ public static partial class MessagePackSerializer
                 var result = await pipeReader.ReadAsync(cancellationToken).ConfigureAwait(false);
                 buffer = result.Buffer;
                 reading = true;
+                completed = result.IsCompleted;
                 consumed = 0;
                 if (result.IsCanceled)
                 {
@@ -440,6 +475,12 @@ public static partial class MessagePackSerializer
                     if (elementEnd - batchStart > maxMessageSize)
                     {
                         refused = true;
+                        if (completed)
+                        {
+                            // its end is known: on a completed reader the element over the cap is consumed alone
+                            reading = false;
+                            pipeReader.AdvanceTo(rest.GetPosition(elementEnd - batchStart), buffer.End);
+                        }
                         MessagePackSerializationException.ThrowBufferedMessageSizeExceeded(elementEnd - batchStart, maxMessageSize);
                     }
 
@@ -496,8 +537,7 @@ public static partial class MessagePackSerializer
         {
             if (reading)
             {
-                var position = buffer.GetPosition(consumed);
-                pipeReader.AdvanceTo(position, refused ? buffer.End : position);
+                HandBackUnfinishedRead(pipeReader, in buffer, consumed, refused, completed);
             }
         }
     }
