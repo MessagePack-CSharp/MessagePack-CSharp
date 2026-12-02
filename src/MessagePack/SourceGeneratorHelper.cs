@@ -151,6 +151,15 @@ public static class SourceGeneratorHelper
     public static int GetUnknownArrayCount(MessagePackUnknownMembers? members, int declaredCount) =>
         members is null ? declaredCount : members.GetArrayCount(declaredCount);
 
+    /// <summary>
+    /// Asks the runtime for stack, and throws the <see cref="MessagePackSerializationException"/> of
+    /// <see cref="SerializeState.Enter"/> and <see cref="DeserializeState.Enter"/> when the thread is running out of it.
+    /// Those ask every 16th level, which is enough for ordinary frames; a generated formatter whose frame is large
+    /// (a type of many or large members) calls this on every level, after Enter and before it descends.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void EnsureStack() => StackGuard.Probe();
+
     /// <summary>Throws the duplicate-map-key <see cref="MessagePackSerializationException"/> for a string-keyed member seen twice in one map.</summary>
     // one call site per declared member in every generated map reader; the shared thrower keeps the string literal
     // and the newobj out of each key leaf

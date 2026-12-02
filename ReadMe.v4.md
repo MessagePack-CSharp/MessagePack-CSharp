@@ -664,7 +664,7 @@ The default configuration is the one meant for untrusted data. There is no separ
 | Hash-flooding-resistant dictionaries and sets | on | `HashFloodingResistant` on the resolver |
 | Length headers larger than the remaining data | rejected | always on |
 
-Independently of `MaxDepth`, nesting that would exhaust the thread's stack throws `MessagePackSerializationException` instead of crashing the process.
+Independently of `MaxDepth`, nesting that would exhaust the thread's stack throws `MessagePackSerializationException` instead of crashing the process. That check is sized for frames of a few kilobytes: a generated type with many or large members asks for stack at every level, but a value type of several kilobytes that another formatter carries through every level (a collection or a tuple of it, a formatter of your own, or a type the data names under `LoadAnyType`) is not covered.
 
 Some features are deliberately not part of the default configuration, because they act on names supplied by the data:
 

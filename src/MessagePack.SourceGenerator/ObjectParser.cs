@@ -839,7 +839,8 @@ static class ObjectParser
                 BaseCastType: entry.ShadowedBaseType,
                 UniqueId: entry.ShadowedBaseType is null ? null : entry.Name + "_" + Sanitize(entry.ShadowedBaseType),
                 LegacyKeyPrefix: legacyKeyByKey.TryGetValue(entry.StringKey, out var legacyKey) ? legacyKey.Prefix : null,
-                LegacyKeySuffix: legacyKeyByKey.TryGetValue(entry.StringKey, out legacyKey) ? legacyKey.Suffix : null));
+                LegacyKeySuffix: legacyKeyByKey.TryGetValue(entry.StringKey, out legacyKey) ? legacyKey.Suffix : null,
+                FrameBytes: FrameBytes(entry.Type)));
         }
 
         // the generated identifiers (f/v_/has_ + Id) must be unique: a shadowed member's UniqueId (Name_Declarer)
@@ -3618,6 +3619,64 @@ static class ObjectParser
         // DirectKind), so they go through the resolved formatter
         _ => DirectKind.None,
     };
+
+    // MemberModel.FrameBytes: what the declaration tells of a value's size. A reference is 8, and so is anything
+    // smaller (a local takes a slot); the primitives, enums and the BCL structs a contract is usually made of are
+    // known; a Nullable<T> of a known T is T and its flag. Any other value type and a type parameter are -1.
+    static int FrameBytes(ITypeSymbol type)
+    {
+        if (type.IsReferenceType || type is IDynamicTypeSymbol)
+        {
+            return 8;
+        }
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            var inner = FrameBytes(nullable.TypeArguments[0]);
+            return inner < 0 ? -1 : inner + 8;
+        }
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum })
+        {
+            return 8;
+        }
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_Boolean:
+            case SpecialType.System_Char:
+            case SpecialType.System_SByte:
+            case SpecialType.System_Byte:
+            case SpecialType.System_Int16:
+            case SpecialType.System_UInt16:
+            case SpecialType.System_Int32:
+            case SpecialType.System_UInt32:
+            case SpecialType.System_Int64:
+            case SpecialType.System_UInt64:
+            case SpecialType.System_Single:
+            case SpecialType.System_Double:
+            case SpecialType.System_IntPtr:
+            case SpecialType.System_UIntPtr:
+            case SpecialType.System_DateTime:
+                return 8;
+            case SpecialType.System_Decimal:
+                return 16;
+        }
+        if (type is INamedTypeSymbol { ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } named)
+        {
+            switch (named.MetadataName)
+            {
+                case "TimeSpan":
+                case "DateOnly":
+                case "TimeOnly":
+                case "Half":
+                    return 8;
+                case "Guid":
+                case "DateTimeOffset":
+                case "Int128":
+                case "UInt128":
+                    return 16;
+            }
+        }
+        return -1;
+    }
 
     // a property override's attributes live on whichever declaration in the chain carries them (Roslyn's GetAttributes
     // reads only the symbol's own): enumerate derived-first so the caller's first-match-wins guards give the nearest

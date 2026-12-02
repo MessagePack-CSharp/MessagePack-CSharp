@@ -621,6 +621,7 @@ static class ObjectEmitter
         }
         EmitCallback(writer, model.OnBeforeSerialize, model, "value", "OnBeforeSerialize");
         writer.Line("state.Enter();");
+        EmitWideFrameProbe(writer, model);
         writer.Line();
         if (model.UnknownMembersName is { } unknownName)
         {
@@ -904,6 +905,7 @@ static class ObjectEmitter
                     writer.Line("state.RegisterCircularReference(circularReferenceDefinitionId, result);");
                 }
                 writer.Line("state.Enter();");
+                EmitWideFrameProbe(writer, model);
                 writer.Line();
                 EmitReadLoop(writer, model, EmitPopulateRead);
                 EmitUnknownMembersAssign(writer, model);
@@ -925,6 +927,51 @@ static class ObjectEmitter
         }
     }
 
+    // The stack half of the depth guard for a type with many or large members. Enter asks the runtime for stack every
+    // 16th level, which leaves room for 16 levels of about 5 KB (the runtime guarantees 128 KB past a probe, and the
+    // throw itself takes 40 to 48 KB of that). A generated method holds a value of every member in its frame, more in
+    // unoptimized code than in optimized: a self-referencing class of 200 `decimal?` members took 13 KB a level, and
+    // 24 KB of payload, 120 levels deep and well inside MaxDepth, ended the process on a 1 MB thread. Such a type asks
+    // on every level, right after Enter, which covers the next level's frame; for any other type nothing is emitted.
+    // The measure is the members' sizes added up (a reference or anything smaller counts 8): the frames that broke
+    // the 16-level margin began at about 1,200 (150 strings, 104 decimals, 77 `decimal?`, 34 structs of 64 bytes,
+    // 8 structs of 512), and the probe starts at 512. A size the declaration does not tell (a struct, a tuple, a type
+    // parameter) is asked of the runtime, where Unsafe.SizeOf is a constant and the test folds away.
+    const int WideFrameBytes = 512;
+
+    static void EmitWideFrameProbe(CodeWriter writer, ObjectModel model)
+    {
+        var known = 0;
+        var unknown = new List<(string TypeName, int Count)>();
+        foreach (var member in model.Members)
+        {
+            if (member.FrameBytes >= 0)
+            {
+                known += member.FrameBytes;
+                continue;
+            }
+            var index = unknown.FindIndex(u => u.TypeName == member.TypeName);
+            if (index < 0)
+            {
+                unknown.Add((member.TypeName, 1));
+            }
+            else
+            {
+                unknown[index] = (member.TypeName, unknown[index].Count + 1);
+            }
+        }
+        if (unknown.Count == 0)
+        {
+            if (known >= WideFrameBytes)
+            {
+                writer.Line($"{N.Helper}.EnsureStack();");
+            }
+            return;
+        }
+        var terms = unknown.Select(u => (u.Count == 1 ? "" : u.Count + " * ") + $"{N.Unsafe}.SizeOf<{u.TypeName}>()");
+        writer.Line($"if ({known} + {string.Join(" + ", terms)} >= {WideFrameBytes}) {N.Helper}.EnsureStack();");
+    }
+
     // construction core: read into locals, then invoke the matched constructor and assign the rest through an object
     // initializer (which is how init-only members are reachable). Leaves `constructed` in scope for the caller to
     // consume.
@@ -942,6 +989,7 @@ static class ObjectEmitter
             }
         }
         writer.Line("state.Enter();");
+        EmitWideFrameProbe(writer, model);
         writer.Line();
         EmitReadLoop(writer, model, EmitLocalRead);
         writer.Line("state.Exit();");

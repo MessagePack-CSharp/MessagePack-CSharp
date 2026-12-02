@@ -189,7 +189,11 @@ public sealed record MemberModel(
     // constant: the argument the generated `new` passes when the payload did not carry the member (an older writer's
     // shorter array, a map without the key). Null without a default, or when the default is null / default(T), which
     // is what the local already holds. The reflection tier passes ParameterInfo.DefaultValue the same way.
-    string? ConstructorParameterDefault = null)
+    string? ConstructorParameterDefault = null,
+    // what a value of the member's type takes in the formatter's frame, as far as the declaration tells: 8 for a
+    // reference, the size of a primitive, an enum and the common BCL structs, -1 for any other value type or a type
+    // parameter, whose size only the runtime knows (ObjectEmitter.EmitWideFrameProbe asks it)
+    int FrameBytes = 8)
 {
     public string Id => this.UniqueId ?? this.Name;
 }
