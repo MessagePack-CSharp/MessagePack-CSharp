@@ -135,7 +135,7 @@ namespace MessagePack.Unity
             return null;
         }
 
-        // the enums the curve and gradient formatters embed, as roots and in the same wrapper forms (DefaultAot has no enum tier)
+        // the enums the curve and gradient formatters embed, as roots and in the same six forms (DefaultAot has no enum tier)
         static object? Enum<T, TWriteBuffer, TReadBuffer>(Type type)
             where T : struct, System.Enum
             where TWriteBuffer : struct, IWriteBuffer
@@ -151,6 +151,8 @@ namespace MessagePack.Unity
             if (type == typeof(T?)) return new NullableFormatterFactory<T>().CreateFormatter<TWriteBuffer, TReadBuffer>(type);
             if (type == typeof(T[])) return new ArrayFormatterFactory<T>().CreateFormatter<TWriteBuffer, TReadBuffer>(type);
             if (type == typeof(List<T>)) return new ListFormatterFactory<T>().CreateFormatter<TWriteBuffer, TReadBuffer>(type);
+            if (type == typeof(T?[])) return new ArrayFormatterFactory<T?>().CreateFormatter<TWriteBuffer, TReadBuffer>(type);
+            if (type == typeof(List<T?>)) return new ListFormatterFactory<T?>().CreateFormatter<TWriteBuffer, TReadBuffer>(type);
             return null;
         }
 

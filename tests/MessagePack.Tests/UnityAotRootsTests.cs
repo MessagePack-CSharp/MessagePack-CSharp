@@ -39,4 +39,16 @@ public class UnityAotRootsTests
         AssertRoot(new List<GradientMode> { GradientMode.Blend });
         Assert.Equal(V4.Serialize((int)WrapMode.Loop), V4.Serialize(WrapMode.Loop, Aot)); // the integer form
     }
+
+    // v3's UnityResolver listed WrapMode?[], GradientMode?[], List<WrapMode?> and List<GradientMode?> as well; the
+    // enum helper stopped at T[] and List<T>, so these four were "Type ... is not found" on the AOT chain
+    [Fact]
+    public void NullableCurveAndGradientEnums_InArraysAndLists_AreRoots()
+    {
+        AssertRoot<WrapMode?[]>([WrapMode.Once, null, WrapMode.PingPong]);
+        AssertRoot<GradientMode?[]>([null, GradientMode.Fixed]);
+        AssertRoot(new List<WrapMode?> { WrapMode.Loop, null });
+        AssertRoot(new List<GradientMode?> { null, GradientMode.Blend });
+        Assert.Equal(V4.Serialize(new int?[] { (int)WrapMode.Once, null }), V4.Serialize(new WrapMode?[] { WrapMode.Once, null }, Aot)); // integers and nil
+    }
 }
