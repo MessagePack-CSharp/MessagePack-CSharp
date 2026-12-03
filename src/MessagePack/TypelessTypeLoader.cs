@@ -67,6 +67,9 @@ public abstract class TypelessTypeLoader
 
     /// <summary>
     /// A custom mapping. The delegate is the sole authority: return null to refuse.
+    /// A delegate that resolves the name with <see cref="Type.GetType(string)"/> accepts any type the payload names,
+    /// as <see cref="LoadAnyType"/> does, so it is for trusted data only. To read a type that was renamed, translate
+    /// the old name and look it up with the <see cref="LoadType"/> of an <see cref="AllowedTypes"/> loader.
     /// </summary>
     public static TypelessTypeLoader Create(Func<string, Type?> loadType)
     {
