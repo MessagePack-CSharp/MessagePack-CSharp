@@ -1,16 +1,32 @@
 # MessagePack for C#
 
-[![NuGet](https://img.shields.io/nuget/vpre/MessagePack.svg)](https://www.nuget.org/packages/messagepack)
+[![NuGet](https://img.shields.io/nuget/v/MessagePack.svg)](https://www.nuget.org/packages/messagepack)
 [![Releases](https://img.shields.io/github/release/MessagePack-CSharp/MessagePack-CSharp.svg)](https://github.com/MessagePack-CSharp/MessagePack-CSharp/releases)
 
-The extremely fast [MessagePack](https://msgpack.org/) serializer for C#. MessagePack is a compact binary format with a full set of general-purpose data types, which makes it a good fit for games, distributed computing, microservices and data caches.
+The extremely fast [MessagePack](https://msgpack.org/) serializer for C#.
+
+![Serialize and deserialize of the Stack Overflow Answer type, mean time in nanoseconds. MessagePack for C# is the fastest in both directions, and its map form is ahead of every other library in the chart.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark.png)
+
+v4 is a complete redesign. It serializes a large object 2.6x faster than v3 and deserializes it 2.0x faster, and it is ahead of every serializer we benchmark it against, binary or JSON. Performance is important, particularly in applications like games, distributed computing, microservices and data caches, and that is what this library is built for.
+
+The chart is the Stack Overflow `Answer` type, a fairly large object; the full tables, with the other serializers and with whole documents, are in [Performance](#performance).
+
+Speed alone was not the goal. v4 is built on three principles, and each of them holds without configuring anything:
+
+* **Performant by default.** The first column of the chart above is the default settings. The formatters of your types are generated at compile time, so there is nothing to tune, and the same code runs on Native AOT and Unity IL2CPP.
+* **Secure by default.** The default configuration is the one for untrusted data: depth and size are limited, dictionaries resist hash flooding, and no type is created from a name in the data unless you allow it.
+* **Schema-resilient by default.** Your C# types are the schema. Nullable annotations and `required` members are enforced, and the analyzers report a broken key or a member nothing can serialize as you type, not in production.
+
+I released the first version of this library in 2017 because I wanted the fastest serializer for C#. v4 is the same wish, rebuilt from scratch for today's .NET: C# 15 `union` and `closed` types, the .NET 11 types, Native AOT.
+
+v4 is feature-compatible and wire-compatible with v3. It reads and writes the same bytes, so migrating is a change to your code and never to your data. The [migration guide](doc/migrating_v3-v4.md) walks through it.
 
 ## Installation
 
 This library is distributed via NuGet. Target frameworks are `netstandard2.0`, `netstandard2.1`, `net9.0`, `net10.0` and `net11.0`.
 
 ```bash
-dotnet add package MessagePack --prerelease
+dotnet add package MessagePack
 ```
 
 ### NuGet packages
@@ -114,9 +130,11 @@ These types can be serialized by default:
 * Custom implementations of `ICollection<>` or `IDictionary<,>` with a parameterless constructor
 * Custom implementations of `IList` or `IDictionary` with a parameterless constructor
 
-Types that do not exist in .NET Standard (`DateOnly`, `Half`, `Int128`, ...) are supported on `net9.0` and later. The .NET 11 numeric types are supported on `net11.0`.
+Types that do not exist in .NET Standard (`DateOnly`, `Half`, `Int128`, ...) are supported on `net9.0` and later. The .NET 11 numeric types (`BFloat16`, `Decimal32`, `Decimal64`, `Decimal128`, `Complex<T>`) are supported on `net11.0`.
 
-`System.Type`, `ExpandoObject`, `CultureInfo` and `TimeZoneInfo` are supported but opt-in, because reading them looks a name from the payload up in the runtime or the operating system. See [Security](#security).
+`System.Type`, `ExpandoObject`, `CultureInfo` and `TimeZoneInfo` are supported but opt-in, because reading them takes a name from the payload and looks it up in the runtime or the operating system. See [Security](#security).
+
+`DateTime` is serialized in the [MessagePack timestamp format](https://github.com/msgpack/msgpack/blob/master/spec.md#formats-timestamp): it is converted to UTC and loses its `Kind`. With `DotNetOptimized` (or `NativeDateTimeFormatterFactory`), `DateTime` is written in .NET's own binary representation, which keeps the `Kind` but is not readable from other platforms.
 
 For Unity's `Vector3` and friends see [Unity support](#unity-support). You can add support for your own types with [custom formatters](#low-level-api-imessagepackformatter).
 
@@ -183,7 +201,7 @@ Should you use an indexed key or a string key? We recommend indexed keys for fas
 
 Be careful about versioning when a class changes.
 
-* A member whose key is missing from the data keeps the value the type gives it: its initializer, or `default`. A `required` member, or a constructor parameter without a default value, that is missing throws.
+* A member whose key is missing from the data keeps the value the type gives it: its initializer, or `default`. An `init` member is the exception and always falls back to `default`; see [`init` and `required` members](#init-and-required-members). A `required` member, or a constructor parameter without a default value, that is missing throws.
 * Indexed keys should start at 0 and be sequential. Do not reuse the index of a removed member; keep the member (marked `[Obsolete]`) until every reader has been updated.
 * Gaps in the indexes cost space, because the array is padded with nil:
 
@@ -657,55 +675,59 @@ These protections harden against common attacks. They are not a complete securit
 
 ## Performance
 
-For a fair benchmark the subject is the Stack Overflow `Answer` type from [Jil](https://github.com/kevin-montrose/jil): a fairly large type with more than 20 members, including nested types. MessagePack has two modes for objects, array and map; MessagePack for C# defaults to array, the faster and smaller one.
+### POCO
+
+For a fair benchmark the subject is the Stack Overflow `Answer` type from [Jil](https://github.com/kevin-montrose/jil): a fairly large type with more than 20 members, including nested types. MessagePack has two modes for objects, array and map, and MessagePack for C# defaults to array, the one with the higher performance ceiling. Serializers are normally used with their default settings, and the analyzer support applies most strongly to the default, so for a binary serializer we judge that array should be the default.
 
 #### Serialize
 
 | Method | Mean | Allocated |
 |---|---:|---:|
-| **MessagePack for C# v4 (array/default)** | 423.5 ns | 1.65 KB |
-| MessagePack for C# v4 (map) | 532.3 ns | 2.84 KB |
-| Nerdbank.MessagePack (array) | 997.1 ns | 1.65 KB |
-| BcsSharp | 1,075.1 ns | 1.78 KB |
-| **MessagePack for C# v3 (array/default)** | 1,170.7 ns | 1.65 KB |
-| Orleans | 1,450.2 ns | 1.91 KB |
-| MessagePack for C# v3 (map) | 1,494.9 ns | 2.84 KB |
-| **Nerdbank.MessagePack (map/default)** | 1,540.8 ns | 2.84 KB |
-| REDox.MessagePack (map) | 1,543.5 ns | 2.91 KB |
-| ShapeShift.MsgPack (array) | 1,701.5 ns | 1.9 KB |
-| protobuf-net | 1,734.9 ns | 5.32 KB |
-| ShapeShift.MsgPack (map) | 2,605.2 ns | 4.17 KB |
-| System.Text.Json | 3,022.1 ns | 5.01 KB |
-| ShapeShift.Json | 3,389.9 ns | 3.81 KB |
-| System.Text.Json source-gen | 3,434.2 ns | 3.63 KB |
-| ShapeShift.Protobuf | 5,359.6 ns | 22.95 KB |
-| Newtonsoft.Json | 5,740.3 ns | 21.48 KB |
+| **MessagePack for C# v4 (array/default)** | 435.8 ns | 1.65 KB |
+| MessagePack for C# v4 (map) | 507.4 ns | 2.84 KB |
+| Nerdbank.MessagePack (array) | 985.4 ns | 1.65 KB |
+| BcsSharp | 1,081.0 ns | 1.78 KB |
+| **MessagePack for C# v3 (array/default)** | 1,149.9 ns | 1.65 KB |
+| Orleans | 1,445.8 ns | 1.91 KB |
+| REDox.MessagePack (map) | 1,464.1 ns | 2.91 KB |
+| MessagePack for C# v3 (map) | 1,468.3 ns | 2.84 KB |
+| **Nerdbank.MessagePack (map/default)** | 1,570.8 ns | 2.84 KB |
+| protobuf-net | 1,751.6 ns | 5.32 KB |
+| ShapeShift.MsgPack (array) | 1,844.9 ns | 2.98 KB |
+| ShapeShift.MsgPack (map) | 2,383.1 ns | 3.09 KB |
+| System.Text.Json | 3,037.4 ns | 5.01 KB |
+| System.Text.Json source-gen | 3,390.4 ns | 3.63 KB |
+| ShapeShift.Json | 3,441.5 ns | 3.81 KB |
+| ShapeShift.Protobuf | 5,348.9 ns | 21.88 KB |
+| Newtonsoft.Json | 5,737.1 ns | 21.48 KB |
 
 #### Deserialize
 
 | Method | Mean | Allocated |
 |---|---:|---:|
-| **MessagePack for C# v4 (array/default)** | 909.5 ns | 4.65 KB |
-| MessagePack for C# v4 (map) | 1,159.7 ns | 4.65 KB |
-| BcsSharp | 1,557.8 ns | 4.67 KB |
-| Orleans | 1,712.4 ns | 4.61 KB |
-| **MessagePack for C# v3 (array/default)** | 1,735.1 ns | 4.65 KB |
-| Nerdbank.MessagePack (array) | 1,836.2 ns | 4.65 KB |
-| protobuf-net | 2,034.6 ns | 4.72 KB |
-| MessagePack for C# v3 (map) | 2,746.0 ns | 4.65 KB |
-| REDox.MessagePack (map) | 3,190.6 ns | 4.65 KB |
-| ShapeShift.MsgPack (array) | 3,396.9 ns | 8.91 KB |
-| **Nerdbank.MessagePack (map/default)** | 3,520.2 ns | 4.65 KB |
-| System.Text.Json source-gen | 5,287.1 ns | 5.12 KB |
-| System.Text.Json | 5,324.4 ns | 5.12 KB |
-| ShapeShift.Protobuf | 6,165.2 ns | 12.55 KB |
-| ShapeShift.MsgPack (map) | 6,583.6 ns | 14.08 KB |
-| ShapeShift.Json | 7,755.3 ns | 14 KB |
-| Newtonsoft.Json | 10,201.8 ns | 17.51 KB |
+| **MessagePack for C# v4 (array/default)** | 853.0 ns | 4.65 KB |
+| MessagePack for C# v4 (map) | 1,125.0 ns | 4.65 KB |
+| BcsSharp | 1,460.6 ns | 4.67 KB |
+| **MessagePack for C# v3 (array/default)** | 1,703.5 ns | 4.65 KB |
+| Orleans | 1,747.9 ns | 4.61 KB |
+| Nerdbank.MessagePack (array) | 1,840.1 ns | 4.65 KB |
+| protobuf-net | 1,994.0 ns | 4.72 KB |
+| MessagePack for C# v3 (map) | 2,633.9 ns | 4.65 KB |
+| REDox.MessagePack (map) | 3,147.8 ns | 4.65 KB |
+| ShapeShift.MsgPack (array) | 3,432.7 ns | 8.91 KB |
+| **Nerdbank.MessagePack (map/default)** | 3,516.5 ns | 4.65 KB |
+| System.Text.Json source-gen | 5,437.2 ns | 5.12 KB |
+| System.Text.Json | 5,452.0 ns | 5.12 KB |
+| ShapeShift.Protobuf | 6,213.4 ns | 12.55 KB |
+| ShapeShift.MsgPack (map) | 6,499.4 ns | 14.08 KB |
+| ShapeShift.Json | 7,867.0 ns | 14 KB |
+| Newtonsoft.Json | 10,601.0 ns | 17.51 KB |
 
-Values as small as a primitive measure the serializer's own setup cost. This measurement alternates `int` and `bool` calls, which rules out optimizations that only appear when a benchmark serializes a single type.
+### int / bool
 
-#### Serialize (int / bool)
+Values as small as a primitive measure the serializer's own setup cost. The measurement alternates `int` and `bool` calls, which rules out two things that do not happen in production: optimizations that come from profiling a single type, and benchmark-hack style type caches.
+
+#### Serialize
 
 | Method | Mean | Allocated |
 |---|---:|---:|
@@ -714,7 +736,7 @@ Values as small as a primitive measure the serializer's own setup cost. This mea
 | MessagePack for C# v3 | 32.580 ns | 64 B |
 | System.Text.Json | 62.928 ns | 64 B |
 
-#### Deserialize (int / bool)
+#### Deserialize
 
 | Method | Mean | Allocated |
 |---|---:|---:|
@@ -722,6 +744,81 @@ Values as small as a primitive measure the serializer's own setup cost. This mea
 | MessagePack for C# v3 | 33.222 ns | - |
 | Nerdbank.MessagePack | 47.620 ns | - |
 | System.Text.Json | 47.825 ns | - |
+
+### Whole documents
+
+For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). The documents are of different kinds: long strings, small objects in bulk, dictionaries, arrays of floating-point numbers. Every row holds the same data and reads back its own output. The charts show throughput the way [simdjson](https://github.com/simdjson/simdjson) reports it, in GB of JSON per second: the size of the document as minified JSON, divided by the time a library takes for that document; the tables hold the mean time in μs, and their `geometric mean` row is the geometric mean of the ratio to MessagePack for C# (array) over the twelve documents. On its default settings MessagePack for C# writes these documents at 1.8 to 6.3 GB/s (`instruments`, whose JSON is mostly member names, at 15.7) and reads them at 1.4 to 5.1 GB/s (`numbers`, a bare `double[]`, at 35.7). Concurrent GC is off for these runs: several documents allocate arrays of 85 KB or more on every call, and with a background GC in play those rows swing with the collector's timing rather than with the serializer.
+
+#### Serialize
+
+![The RE:Dox corpus, serialize: the throughput of each library on each of the twelve documents, in GB of JSON per second.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-serialize.png)
+
+| Document | **MessagePack for C# (array/default)** | MessagePack for C# (map) | Nerdbank.MessagePack (array) | **Nerdbank.MessagePack (map/default)** | System.Text.Json |
+|---|---:|---:|---:|---:|---:|
+| apache_builds | 22.7 | 22.1 | 35.7 | 46.0 | 103.5 |
+| canada | 487.8 | 500.8 | 546.8 | 564.6 | 8,514.1 |
+| citm_catalog | 102.6 | 185.5 | 205.7 | 375.4 | 776.2 |
+| github_events | 8.5 | 10.5 | 14.9 | 21.4 | 36.1 |
+| gsoc-2018 | 777.5 | 872.6 | 950.6 | 1,045.7 | 2,812.7 |
+| instruments | 6.9 | 11.6 | 33.8 | 60.3 | 125.6 |
+| marine_ik | 599.5 | 602.1 | 906.3 | 978.9 | 7,344.9 |
+| mesh | 123.9 | 129.4 | 171.2 | 179.2 | 2,075.2 |
+| numbers | 25.7 | 25.6 | 26.1 | 26.1 | 592.4 |
+| random | 225.7 | 278.1 | 319.9 | 425.1 | 1,030.2 |
+| twitter | 196.6 | 300.3 | 293.9 | 446.6 | 763.9 |
+| update-center | 293.5 | 349.0 | 388.4 | 488.7 | 741.7 |
+| geometric mean | 1.00x | 1.21x | 1.57x | 2.01x | 7.58x |
+
+#### Deserialize
+
+![The RE:Dox corpus, deserialize: the throughput of each library on each of the twelve documents, in GB of JSON per second.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-deserialize.png)
+
+| Document | **MessagePack for C# (array/default)** | MessagePack for C# (map) | Nerdbank.MessagePack (array) | **Nerdbank.MessagePack (map/default)** | System.Text.Json |
+|---|---:|---:|---:|---:|---:|
+| apache_builds | 68.4 | 72.5 | 81.9 | 108.9 | 138.1 |
+| canada | 1,114.9 | 1,091.6 | 1,540.5 | 1,485.6 | 9,767.8 |
+| citm_catalog | 168.8 | 209.9 | 345.3 | 742.8 | 1,456.2 |
+| github_events | 22.7 | 25.4 | 35.6 | 56.8 | 74.2 |
+| gsoc-2018 | 1,015.7 | 1,041.5 | 1,125.2 | 1,394.1 | 3,350.8 |
+| instruments | 21.4 | 39.5 | 56.7 | 144.8 | 176.2 |
+| marine_ik | 791.7 | 869.1 | 1,533.5 | 2,068.1 | 8,985.3 |
+| mesh | 135.2 | 132.7 | 365.3 | 365.2 | 2,271.5 |
+| numbers | 4.2 | 4.2 | 27.9 | 28.1 | 469.7 |
+| random | 335.8 | 363.6 | 437.4 | 686.4 | 1,519.3 |
+| twitter | 224.4 | 299.4 | 334.8 | 563.3 | 1,039.4 |
+| update-center | 394.7 | 445.3 | 533.7 | 835.6 | 1,071.3 |
+| geometric mean | 1.00x | 1.14x | 1.83x | 2.63x | 7.10x |
+
+Contract for contract, MessagePack for C# is ahead of Nerdbank.MessagePack on every document in both directions, and its map form is ahead of Nerdbank.MessagePack's array form on 23 of the 24 cells. Default against default, the geometric mean is 2.0x on serialize and 2.6x on deserialize. System.Text.Json is 7.6x and 7.1x behind.
+
+`numbers` is a bare `double[]`, which has no array or map form, so its two columns per library are the same measurement. Its serialize row is the collector's: the 88 KB result is a large-object allocation per call, and every MessagePack row pays the same for it.
+
+### Next to simdjson
+
+[simdjson](https://github.com/simdjson/simdjson) is the JSON library everyone measures against, in C++. Its README measures `twitter.json` to and from three C++ structs: 6 members of each status and 9 of its user. We ran the same task, with the same three structs in C#, and built simdjson's own benchmark with GCC 16.2 to run it on the same machine. The unit is simdjson's, GB of JSON per second: the JSON those structs serialize to (82 KB) over the time, and the `twitter.json` file (632 KB) over the time.
+
+![simdjson's twitter.json benchmark, serialize: MessagePack for C# 27.8 GB/s (array) and 22.0 GB/s (map), simdjson 18.9 GB/s, Nerdbank.MessagePack 9.6 and 6.1 GB/s, System.Text.Json 1.0 GB/s.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-serialize.png)
+
+![simdjson's twitter.json benchmark, deserialize: MessagePack for C# 16.5 GB/s (array) and 8.3 GB/s (map), Nerdbank.MessagePack 7.7 GB/s (array), simdjson 5.9 GB/s, Nerdbank.MessagePack 2.8 GB/s (map), System.Text.Json 1.4 GB/s.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-deserialize.png)
+
+| | Serialize | Deserialize |
+|---|---:|---:|
+| **MessagePack for C# (array/default)** | 2.95 μs | 38.3 μs |
+| MessagePack for C# (map) | 3.73 μs | 75.7 μs |
+| simdjson | 4.33 μs | 107.7 μs |
+| Nerdbank.MessagePack (array) | 8.57 μs | 82.4 μs |
+| **Nerdbank.MessagePack (map/default)** | 13.39 μs | 229.0 μs |
+| System.Text.Json | 85.32 μs | 446.0 μs |
+
+The two sides are not the same language, so this is how it is measured:
+
+* **Text stays UTF-8.** A C++ `std::string` is UTF-8; a .NET `string` is UTF-16 and would be converted on every member. The members are a `Utf8String` struct with a [custom formatter](#low-level-api-imessagepackformatter) of a few lines that writes its bytes as they are. Nerdbank.MessagePack and System.Text.Json get the same struct through their own converters.
+* **The output buffer is reused**, through each library's `IBufferWriter<byte>` entry point, as in the rows of simdjson's benchmark that reuse theirs.
+* **Deserializing reads the whole document and keeps the 15 members.** simdjson scans all of `twitter.json` to fill its structs. The MessagePack rows read the whole document too (221 KB as an array, 407 KB as a map), into a type that declares only those members: by their positions in the array form (`[Key(1)]`, `[Key(2)]`, `[Key(4)]`, `[Key(12)]`, ...), by their names in the map form. What the type does not declare is skipped.
+
+The benchmark is [SimdjsonTwitterBenchmark.cs](sandbox/DisassembleBenchmark/SimdjsonTwitterBenchmark.cs).
+
+We do not tune for one shape of data. MessagePack for C# is meant to be fast for everything you hand it: primitives, small structs, large objects and collections.
 
 ### String interning
 
@@ -760,8 +857,8 @@ Each factory instance owns its pool of strings. The pool keeps every distinct st
 MessagePack is a fast and *compact* format, but it is not compression. Compression is provided by separate packages.
 
 ```bash
-dotnet add package MessagePack.LZ4 --prerelease
-dotnet add package MessagePack.Zstandard --prerelease
+dotnet add package MessagePack.LZ4
+dotnet add package MessagePack.Zstandard
 ```
 
 ```csharp
@@ -887,6 +984,16 @@ await foreach (var e in MessagePackSerializer.DeserializeElementsAsync<Event>(st
     Handle(e);
 }
 ```
+
+### Length-prefixed framing
+
+To find where a message ends on a `Stream` or a `PipeReader`, the serializer has to walk its tokens. `WithFraming()` puts the byte length in front of every message, so the end is known from the header alone:
+
+```csharp
+static readonly MessagePackSerializerOptions FramedOptions = MessagePackSerializerOptions.Default.WithFraming();
+```
+
+The length travels as a MessagePack `ext` header (code 95) around the message, a v4-specific envelope, so read the data with the same option. Framing takes the place of compression in the options; the two cannot be combined.
 
 ### Populating an existing instance
 
@@ -1051,11 +1158,13 @@ The writer collects the message in pooled memory. Nothing reaches the output bef
 | `WriteForcedInt32`, ... | Writes an integer in exactly the named MessagePack format, even if a more compact one exists. |
 | `WriteArrayHeader` / `WriteMapHeader` | Introduces an array or map by the number of elements or key-value pairs. |
 | `WriteBinary` | Writes a `bin` value. |
+| `WriteBinHeader` | Writes the header of a `bin` value; the data follows with `WriteRaw`. |
 | `WriteTimestamp` | Writes a `DateTime` in the MessagePack timestamp format. |
 | `WriteExtHeader` | Writes the header (type code and length) of an extension value; the data follows with `WriteRaw`. |
 | `WriteRaw` | Copies bytes to the output without any validation. |
 | `Serialize<T>` | Writes one value through its formatter. |
 | `ToArray` / `WriteTo` | Produces the message. |
+| `BytesWritten` | The number of bytes written so far. |
 
 ### `MessagePackReader`
 
@@ -1064,9 +1173,11 @@ The reader reads its source in place.
 | Method | Description |
 | --- | --- |
 | `ReadInt32`, `ReadString`, `ReadBoolean`, ... | Reads a value of the named type. Throws if the data does not match. A number is accepted in any integer format and throws if it does not fit the requested type. |
+| `ReadNullableInt32`, `ReadNullableBoolean`, `ReadNullableDouble`, ... | Reads a value of the named type, or `null` when the data holds nil. |
 | `TryReadNil` | Consumes a nil and returns `true`; otherwise leaves the position unchanged and returns `false`. |
 | `ReadArrayHeader` / `ReadMapHeader` | Reads the header of an array or map and returns the count. |
-| `ReadStringHeader` / `ReadBinHeader` / `ReadExtHeader` | Reads a header and returns the payload length; read the payload with `ReadRaw(length)`. |
+| `ReadStringHeader` / `ReadBinHeader` / `ReadExtHeader` | Reads a header and returns the payload length (`ReadExtHeader` also returns the type code); read the payload with `ReadRaw(length)`. |
+| `TryReadExtHeader` | Consumes an extension header of the given type code and returns `true`; otherwise leaves the position unchanged and returns `false`. |
 | `ReadBinary` | Reads a `bin` value into a new array. |
 | `ReadTimestamp` | Reads a MessagePack timestamp as a UTC `DateTime`. |
 | `ReadRaw` | Copies the next value, or the given number of bytes, without interpreting it. |
@@ -1075,8 +1186,6 @@ The reader reads its source in place.
 | `NextMessagePackType` | The kind of the next value (`Integer`, `String`, `Array`, ...), without consuming it. |
 | `Deserialize<T>` | Reads one value through its formatter. |
 | `BytesConsumed` / `BytesRemaining` / `End` | The position in the source. |
-
-`DateTime` is serialized in the [MessagePack timestamp format](https://github.com/msgpack/msgpack/blob/master/spec.md#formats-timestamp): it is converted to UTC and loses its `Kind`. With `DotNetOptimized` (or `NativeDateTimeFormatterFactory`), `DateTime` is written in .NET's own binary representation, which keeps the `Kind` but is not readable from other platforms.
 
 ## Main Extension Point (`MessagePackFormatterFactory`)
 
@@ -1137,6 +1246,7 @@ var options = new MessagePackSerializerOptions(resolver);
 | `ValidateNullableAnnotations` | `true` | Rejects nil / null in members declared non-nullable. |
 | `ValidateRequiredMembers` | `true` | Throws when a `required` member is missing from the data. |
 | `HashFloodingResistant` | `true` | Creates dictionaries and sets with a comparer that resists hash-flooding attacks. |
+| `ThrowOnLegacyFormatter` | `false` | Throws, instead of taking the slower path, when a formatter built for `netstandard` only is involved. See [For library authors](#for-library-authors). |
 
 ### Writing a factory
 
@@ -1249,7 +1359,7 @@ Within the reserved ranges, this library uses these type codes:
 
 The minimum Unity version is 2022.3.12f1. There are two installation steps; do both.
 
-1. Install `MessagePack` from NuGet using [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity): open Window from NuGet -> Manage NuGet Packages, search "MessagePack" and press Install.
+1. Install `MessagePack` from NuGet using [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity): open NuGet -> Manage NuGet Packages from the menu bar, search "MessagePack" and press Install.
 
 2. Install the `MessagePack.Unity` package by git URL: open the Package Manager window, press `Add Package from git URL...` and enter
 
@@ -1290,11 +1400,13 @@ Person back = MessagePackSerializer.Deserialize<Person>(bytes, MessagePackSerial
 public partial class MySerializationRoots { }
 ```
 
+Targets without generic attributes (`netstandard`, Unity) use the `[MessagePackSerializable(typeof(Person[]))]` form.
+
 Not available with `DefaultAot`: types without attributes (`WithContractless`), `[DataContract]` types, [Typeless](#typeless), and serializing an `object` slot by its runtime type.
 
 ## For library authors
 
-* **Multi-target your library.** A library that declares `[MessagePackObject]` types or formatters and targets only `netstandard2.x` still works in a `net9.0`+ application, but every object graph that contains one of its types takes a slower path (measured at about 5% on serialize and 8% on deserialize). Add a `net9.0` target (`<TargetFrameworks>netstandard2.1;net9.0</TargetFrameworks>`) to avoid it. An application can detect the situation through `MessagePackFormatterResolver.CompatibilityFallback`, or turn it into an error with `ThrowOnLegacyFormatter = true`.
+* **Multi-target your library.** A library that declares `[MessagePackObject]` types or formatters and targets only `netstandard2.x` still works in a `net9.0`+ application, but every object graph that contains one of its types takes a slower path (measured at about 5% on serialize and 8% on deserialize). Add a `net9.0` target (`<TargetFrameworks>netstandard2.1;net9.0</TargetFrameworks>`) to avoid it. An application can detect the situation by subscribing to the `CompatibilityFallback` event of the resolver, or turn it into an error by setting `ThrowOnLegacyFormatter = true` on the resolver.
 * **C# 9 is required** where the source generator runs. `net48` and `netstandard2.0` projects default to C# 7.3, so set `<LangVersion>9.0</LangVersion>` or later in a project that declares `[MessagePackObject]` types.
 
 ## .NET Foundation
