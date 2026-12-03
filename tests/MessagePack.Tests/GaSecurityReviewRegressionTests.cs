@@ -366,6 +366,30 @@ public class GaSecurityReviewRegressionTests
         Assert.Equal(1, stream.Position);
     }
 
+    // what the README promises for a message stream: a complete message that does not read as T is consumed, and
+    // the enumeration after the exception goes on behind it, over a seekable Stream as over a PipeReader
+    [Fact]
+    public async Task MessageStream_OverASeekableStream_GoesOnBehindTheMessageWhoseParseThrows()
+    {
+        var stream = new NonExposableMemoryStream([0x01, 0xA1, 0x61, 0x05]); // 1, "a", 5 read as int
+        var values = new List<int>();
+        await Assert.ThrowsAsync<MessagePackSerializationException>(async () =>
+        {
+            await foreach (var value in V4.DeserializeMessagesAsync<int>(stream))
+            {
+                values.Add(value);
+            }
+        });
+        Assert.Equal([1], values);
+        Assert.Equal(3, stream.Position);
+
+        await foreach (var value in V4.DeserializeMessagesAsync<int>(stream))
+        {
+            values.Add(value);
+        }
+        Assert.Equal([1, 5], values);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

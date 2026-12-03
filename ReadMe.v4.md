@@ -648,6 +648,8 @@ var loader = TypelessTypeLoader.Create(typeName =>
 });
 ```
 
+As in v3, the typeless mode serializes a type that has no `[MessagePackObject]` as a map of its members, private fields and properties included. Data that names an allowed type can therefore set members its public API does not expose. To leave private members out, add `WithContractless()` before `WithTypeless(...)`.
+
 Typeless is not available on Native AOT.
 
 ## Security
@@ -987,6 +989,8 @@ await foreach (var e in MessagePackSerializer.DeserializeElementsAsync<Event>(st
 }
 ```
 
+If a message cannot be read, the enumeration throws `MessagePackSerializationException` and ends. Over a `PipeReader` or a seekable `Stream`, a complete message that does not deserialize as `T` has been consumed, so a new enumeration continues with the message after it. In every other case there is no position to continue from, so stop reading that stream: bytes that are not MessagePack, a message that is cut off or larger than `MaxBufferedMessageSize`, a non-seekable `Stream`, and any failure inside an element stream.
+
 ### Length-prefixed framing
 
 To find where a message ends on a `Stream` or a `PipeReader`, the serializer has to walk its tokens. `WithFraming()` puts the byte length in front of every message, so the end is known from the header alone:
@@ -1009,7 +1013,9 @@ MessagePackSerializer.Deserialize(bytes, ref list);  // refills the same List in
 MessagePackSerializer.Deserialize(bytes, ref state); // overwrites the same GameState
 ```
 
-The same applies to members inside an object: a collection or object that a member initializer created (`List<int> Items { get; set; } = new()`) is filled in place rather than replaced. Do not initialize a member with an instance that is shared between objects.
+If the call throws, the instance is left partly overwritten. Fill it again or discard it; do not use what it holds.
+
+The same applies to members inside an object: a collection or object that a member initializer created (`List<int> Items { get; set; } = new()`) is filled in place rather than replaced. Do not initialize a member with an instance that is shared between objects, such as a static array: the data overwrites it for all of them.
 
 ## Low-Level API (`IMessagePackFormatter`)
 
@@ -1381,6 +1387,8 @@ static readonly MessagePackSerializerOptions UnityOptions =
 
 IL2CPP cannot create generic types at run time, so base the options on `DefaultAot` there and read the [Native AOT](#native-aot) section, which applies to IL2CPP as well. In a Mono (JIT) build `MessagePackFormatterFactory.Default.WithUnity()` works too.
 
+`WithUnity()` also serves the nullable, array and `List<T>` forms of these types, such as `Vector3?`, `Vector3[]` and `List<Vector3?>`, and the `WrapMode` and `GradientMode` enums, so under `DefaultAot` they need no `[MessagePackSerializable]` declaration.
+
 ### Share types with .NET
 
 To talk to a Unity client from a .NET server, reference the `MessagePack.UnityShims` NuGet package on the server and apply the same options. It contains shims for `Vector3` and the other UnityEngine types, so both sides serialize each other's data.
@@ -1403,6 +1411,13 @@ public partial class MySerializationRoots { }
 ```
 
 Targets without generic attributes (`netstandard`, Unity) use the `[MessagePackSerializable(typeof(Person[]))]` form.
+
+A generic `[MessagePackObject]` type is prepared by the generator of the assembly that declares it, and by no other. With `Envelope<T>` in a library, `DefaultAot` serves `Envelope<int>` only if the library itself has a member of that type or declares it with `[MessagePackSerializable<Envelope<int>>]`; the same declaration in the application does nothing (warning MsgPack022). When the type argument is a type of the application, which the library cannot name, derive a class in the application and serialize that. It has the same format:
+
+```csharp
+[MessagePackObject]
+public class OrderEnvelope : Envelope<OrderLine> { }
+```
 
 Not available with `DefaultAot`: types without attributes (`WithContractless`), `[DataContract]` types, [Typeless](#typeless), and serializing an `object` slot by its runtime type.
 

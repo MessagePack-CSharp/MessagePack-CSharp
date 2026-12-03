@@ -96,6 +96,8 @@ Create the resolver once and keep the options in a static field: the resolver ho
 
 Native AOT and IL2CPP use `MessagePackSerializerOptions.DefaultAot` / `MessagePackFormatterFactory.DefaultAot`. Declare root types the generator cannot see with `[MessagePackSerializable(typeof(Person[]))]` on a partial class.
 
+A generic `[MessagePackObject]` type from another assembly is prepared only by that assembly's generator. v3's generator created the formatter for `Envelope<OrderLine>` in the project that used it; under `DefaultAot`, v4 serves the instantiations the declaring assembly mentions (a member, or `[MessagePackSerializable(typeof(Envelope<int>))]` there). For a type argument that assembly cannot name, derive a `[MessagePackObject]` class from `Envelope<OrderLine>` in the using project. The default chain (JIT) is not affected.
+
 ## 4. MessagePackSerializer
 
 | v3 | v4 |
@@ -240,6 +242,7 @@ Nothing here is a compile error. Check each item against your types and your sto
 | Change | What to do |
 |---|---|
 | Dictionaries and sets are created with a hash-flooding-resistant comparer and keep it after deserialization. | For trusted data: `new MessagePackFormatterResolver(factory) { HashFloodingResistant = false }`. |
+| A key type the library cannot hash itself (a tuple, `KeyValuePair`, a type of your own) is accepted and hashes with its own `GetHashCode`. v3's `UntrustedData` refused such a key with `TypeAccessException`. | Give the collection a comparer of your own, or do not key untrusted data by such a type. |
 | `StringInterningFormatter` is replaced by `StringInterningFormatterFactory`. The pool belongs to the factory instance and holds strong references. | Compose it before `Default`, share the factory instance to share the pool, and call `Clear()` to empty it. |
 | `ConvertToJson` output differs for ext values and `DateTime`. | Do not parse it; it is a diagnostic view. |
 | Diagnostic IDs `MsgPack001`-`MsgPack018` have new meanings. | Review `NoWarn` and `.editorconfig` entries for those IDs. |
