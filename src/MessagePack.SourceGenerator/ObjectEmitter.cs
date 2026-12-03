@@ -592,6 +592,11 @@ static class ObjectEmitter
     static void EmitSerialize(CodeWriter writer, ObjectModel model, string valueType)
     {
         var p = N.Primitives;
+        // NoInlining, for the reason EmitDeserialize gives. Measured on the write side (SimdjsonTwitterBenchmark):
+        // inlined into a caller chain whose budget is spent, a nested object's Serialize keeps GetReference, Advance,
+        // UnsafeWriteRaw, UnsafeWriteUInt64 and its members' formatters as real calls (a quarter of the CPU samples);
+        // pinned as a call, the same map formatter went from 5.05 us to 3.72 us.
+        writer.Line(N.NoInlining);
         writer.Line($"public void Serialize(ref TWriteBuffer buffer, ref {N.SerializeState} state, {valueType} value)");
         using var body = writer.OpenScope();
         if (!model.IsValueType)

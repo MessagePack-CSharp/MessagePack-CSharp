@@ -80,6 +80,18 @@ if (args.Contains("--answer-pipe-check"))
     return 0;
 }
 
+// runs SimdjsonTwitterBenchmark's Setup once in-process: every serialize row reads back and every
+// partial read of the whole document yields simdjson's structs; prints the sizes
+if (args.Contains("--simdjson-check"))
+{
+    var simdjson = new SimdjsonTwitterBenchmark();
+    simdjson.Setup();
+    Console.WriteLine($"the structs:        v4 array {simdjson.V4Length:N0} | v4 map {simdjson.V4MapLength:N0} | nb array {simdjson.NerdbankLength:N0} | nb map {simdjson.NerdbankMapLength:N0} | json {simdjson.JsonLength:N0}   (bytes written)");
+    Console.WriteLine($"the whole document: v4 array {simdjson.WholeV4Length:N0} | v4 map {simdjson.WholeV4MapLength:N0} | twitter.json {simdjson.WholeFileLength:N0}   (bytes read)");
+    Console.WriteLine("SimdjsonTwitterBenchmark setup: all OK");
+    return 0;
+}
+
 // runs BoundaryScannerBenchmark's Setup once in-process: every candidate scanner against the
 // shipped one on whole / split-at-every-offset / grown-byte-by-byte inputs
 if (args.Contains("--scanner-check"))
