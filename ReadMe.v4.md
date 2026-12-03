@@ -636,7 +636,9 @@ The type name is written in the MessagePack `ext` format, type code `100`. The f
 | `TypelessTypeLoader.LoadAnyType()` | v3's behaviour: resolves any name with `Type.GetType`. For fully trusted data only; it is marked `[Obsolete]` so that using it produces a warning. |
 
 ```csharp
-// a type was moved to another namespace
+// a type was moved to another namespace: translate the old name, then look it up in the list of allowed types
+var allowed = TypelessTypeLoader.AllowedTypes(typeof(AnotherNamespace.MyClass));
+
 var loader = TypelessTypeLoader.Create(typeName =>
 {
     if (typeName.StartsWith("SomeNamespace"))
@@ -644,9 +646,11 @@ var loader = TypelessTypeLoader.Create(typeName =>
         typeName = typeName.Replace("SomeNamespace", "AnotherNamespace");
     }
 
-    return Type.GetType(typeName, throwOnError: false);
+    return allowed.LoadType(typeName);
 });
 ```
+
+The delegate has the last word on a name. One that passes it on to `Type.GetType` accepts any type the data names, which is what `LoadAnyType` does, so keep that for fully trusted data as well.
 
 As in v3, the typeless mode serializes a type that has no `[MessagePackObject]` as a map of its members, private fields and properties included. Data that names an allowed type can therefore set members its public API does not expose. To leave private members out, add `WithContractless()` before `WithTypeless(...)`.
 
