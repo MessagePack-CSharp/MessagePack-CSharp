@@ -1,5 +1,13 @@
 # Migrating from MessagePack v3 to v4
 
+Before you migrate, note that as of December 2026 there are three options:
+
+* Stay on v3: no new features, but the maintainers (@AArnott / @neuecc) keep providing security updates
+* Move to [Nerdbank.MessagePack](https://github.com/AArnott/Nerdbank.MessagePack/): a new MessagePack serializer designed by maintainer @AArnott
+* Move to MessagePack for C# v4: feature-compatible and wire-compatible with v3, redesigned by maintainer @neuecc
+
+This document explains how to migrate from v3 to v4.
+
 The wire format is unchanged: v3 and v4 read each other's data, including `[MessagePackObject]` arrays and maps, `[Union]`, Typeless and the LZ4 envelopes. The API has source-breaking changes, and a few defaults are stricter.
 
 Work through the sections in order. Most of the steps are compile errors that name their fix; [section 7](#7-behaviour-differences) lists the changes the compiler does not report.
@@ -26,7 +34,7 @@ Target frameworks: `netstandard2.0`, `netstandard2.1`, `net9.0`, `net10.0`, `net
 | `Microsoft.AspNetCore.SignalR.Protocols.MessagePack` | `MessagePack.SignalR` (`net10.0`). |
 | `MessagePack.UnityShims` | Same name. |
 | `MessagePack.ReactiveProperty`, `MessagePack.Experimental` | No v4 version. |
-| Unity: the v3 UPM package | `MessagePack` from NuGet (NuGetForUnity), plus the UPM package at its new path for the UnityEngine types: `https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0-rc.1`. Unity 2022.3.12f1 or later. |
+| Unity: the v3 UPM package | `MessagePack` from NuGet (NuGetForUnity), plus the UPM package at its new path for the UnityEngine types: `https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0`. Unity 2022.3.12f1 or later. |
 
 New in v4: `MessagePack.Zstandard`.
 
