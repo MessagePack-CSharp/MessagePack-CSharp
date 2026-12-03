@@ -1,61 +1,9 @@
-# MessagePack for C# v4 (release candidate)
+# MessagePack for C#
 
 [![NuGet](https://img.shields.io/nuget/vpre/MessagePack.svg)](https://www.nuget.org/packages/messagepack)
 [![Releases](https://img.shields.io/github/release/MessagePack-CSharp/MessagePack-CSharp.svg)](https://github.com/MessagePack-CSharp/MessagePack-CSharp/releases)
 
 The extremely fast [MessagePack](https://msgpack.org/) serializer for C#. MessagePack is a compact binary format with a full set of general-purpose data types, which makes it a good fit for games, distributed computing, microservices and data caches.
-
-v4 is a complete redesign: more than twice the performance of v3, stronger safety, and full Native AOT support. It also supports the C# 15 `union` / `closed` types and the new .NET 11 types. v4 is built on three principles:
-
-* Performant by default
-* Secure by default
-* Schema-resilient by default
-
-v4 is feature-compatible and wire-compatible with v3. The basic API shape is the same, but there are breaking changes. The maintainers offer three paths:
-
-* Stay on v3: no new features, but the maintainers (@AArnott / @neuecc) keep providing security updates
-* Move to [Nerdbank.MessagePack](https://github.com/AArnott/Nerdbank.MessagePack/): a new MessagePack serializer designed by maintainer @AArnott
-* Move to MessagePack for C# v4: the serializer redesigned by maintainer @neuecc ([migration guide](doc/migrating_v3-v4.md))
-
-## Table of Contents
-
-- [Installation](#installation)
-    - [NuGet packages](#nuget-packages)
-    - [Unity](#unity)
-    - [Migration notes from prior versions](#migration-notes-from-prior-versions)
-- [Quick Start](#quick-start)
-- [Analyzer](#analyzer)
-- [Built-in supported types](#built-in-supported-types)
-- [Object Serialization](#object-serialization)
-- [DataContract compatibility](#datacontract-compatibility)
-- [Serializing readonly/immutable object members (SerializationConstructor)](#serializing-readonlyimmutable-object-members-serializationconstructor)
-- [Serialization Callback](#serialization-callback)
-- [Enums as names](#enums-as-names)
-- [Union](#union)
-- [Circular references](#circular-references)
-- [Unknown members](#unknown-members)
-- [Surrogates](#surrogates)
-- [Dynamic (Untyped) Deserialization](#dynamic-untyped-deserialization)
-- [Object Type Serialization](#object-type-serialization)
-- [Typeless](#typeless)
-- [Security](#security)
-- [Performance](#performance)
-    - [String interning](#string-interning)
-- [Compression](#compression)
-- [Hints to achieve maximum performance](#hints-to-achieve-maximum-performance)
-- [Extensions](#extensions)
-- [High-Level API (`MessagePackSerializer`)](#high-level-api-messagepackserializer)
-    - [Multiple MessagePack structures on a single `Stream`](#multiple-messagepack-structures-on-a-single-stream)
-    - [Populating an existing instance](#populating-an-existing-instance)
-- [Low-Level API (`IMessagePackFormatter`)](#low-level-api-imessagepackformatter)
-- [Primitive API (`MessagePackWriter`, `MessagePackReader`)](#primitive-api-messagepackwriter-messagepackreader)
-- [Main Extension Point (`MessagePackFormatterFactory`)](#main-extension-point-messagepackformatterfactory)
-- [MessagePackFormatterAttribute](#messagepackformatterattribute)
-- [Reserved Extension Types](#reserved-extension-types)
-- [Unity support](#unity-support)
-- [Native AOT](#native-aot)
-- [For library authors](#for-library-authors)
-- [Code of Conduct](#code-of-conduct)
 
 ## Installation
 
@@ -1306,7 +1254,7 @@ The minimum Unity version is 2022.3.12f1. There are two installation steps; do b
 2. Install the `MessagePack.Unity` package by git URL: open the Package Manager window, press `Add Package from git URL...` and enter
 
    ```
-   https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0-rc.1
+   https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0
    ```
 
 `MessagePack.Unity` adds formatters for `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Color`, `Color32`, `Bounds`, `Rect`, `Keyframe`, `AnimationCurve`, `Matrix4x4`, `Gradient`, `RectOffset`, `LayerMask`, `Vector2Int`, `Vector3Int`, `RangeInt`, `RectInt` and `BoundsInt`. Enable them with `WithUnity()`:
@@ -1349,11 +1297,10 @@ Not available with `DefaultAot`: types without attributes (`WithContractless`), 
 * **Multi-target your library.** A library that declares `[MessagePackObject]` types or formatters and targets only `netstandard2.x` still works in a `net9.0`+ application, but every object graph that contains one of its types takes a slower path (measured at about 5% on serialize and 8% on deserialize). Add a `net9.0` target (`<TargetFrameworks>netstandard2.1;net9.0</TargetFrameworks>`) to avoid it. An application can detect the situation through `MessagePackFormatterResolver.CompatibilityFallback`, or turn it into an error with `ThrowOnLegacyFormatter = true`.
 * **C# 9 is required** where the source generator runs. `net48` and `netstandard2.0` projects default to C# 7.3, so set `<LangVersion>9.0</LangVersion>` or later in a project that declares `[MessagePackObject]` types.
 
-## Code of Conduct
-
-This project has adopted the code of conduct defined by the Contributor Covenant to clarify expected behavior in our community.
-For more information see the [.NET Foundation Code of Conduct](https://dotnetfoundation.org/code-of-conduct).
-
 ## .NET Foundation
 
 This project is supported by the [.NET Foundation](https://dotnetfoundation.org).
+
+## License
+
+This library is under MIT License.
