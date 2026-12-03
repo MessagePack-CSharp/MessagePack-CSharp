@@ -146,6 +146,29 @@ using RedoxData;
 // (neuecc, 2026-11-25): how a library arrives at that array - sizing it, growing it, copying it - is part
 // of its serialize and belongs in the measurement, so writing into a reused buffer is not an option here.
 //
+// MEASURED round 4 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm --join, concurrent GC off;
+// 2026-12-03, the numbers in ReadMe.v4.md; same packages as round 3; every cell at or under 1.1% standard error
+// except canada deserialize, 1.0-2.1%). µs/op, columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json:
+//                  -------------- Serialize --------------   ------------- Deserialize -------------
+//   apache_builds   22.7 |  22.1 |  35.7 |  46.0 | 103.5     68.4 |  72.5 |  81.9 | 108.9 | 138.1
+//   canada         487.8 | 500.8 | 546.8 | 564.6 |  8514     1115 |  1092 |  1540 |  1486 |  9768
+//   citm_catalog   102.6 | 185.5 | 205.7 | 375.4 | 776.2    168.8 | 209.9 | 345.3 | 742.8 |  1456
+//   github_events    8.5 |  10.5 |  14.9 |  21.4 |  36.1     22.7 |  25.4 |  35.6 |  56.8 |  74.2
+//   gsoc-2018      777.5 | 872.6 | 950.6 |  1046 |  2813     1016 |  1042 |  1125 |  1394 |  3351
+//   instruments      6.9 |  11.6 |  33.8 |  60.3 | 125.6     21.4 |  39.5 |  56.7 | 144.8 | 176.2
+//   marine_ik      599.5 | 602.1 | 906.3 | 978.9 |  7345    791.7 | 869.1 |  1534 |  2068 |  8985
+//   mesh           123.9 | 129.4 | 171.2 | 179.2 |  2075    135.2 | 132.7 | 365.3 | 365.2 |  2272
+//   numbers         25.7 |  25.6 |  26.1 |  26.1 | 592.4      4.2 |   4.2 |  27.9 |  28.1 | 469.7
+//   random         225.7 | 278.1 | 319.9 | 425.1 |  1030    335.8 | 363.6 | 437.4 | 686.4 |  1519
+//   twitter        196.6 | 300.3 | 293.9 | 446.6 | 763.9    224.4 | 299.4 | 334.8 | 563.3 |  1039
+//   update-center  293.5 | 349.0 | 388.4 | 488.7 | 741.7    394.7 | 445.3 | 533.7 | 835.6 |  1071
+//   geomean ratio   1.00 |  1.21 |  1.57 |  2.01 |  7.58     1.00 |  1.14 |  1.83 |  2.63 |  7.10
+// Round 3 reproduced: the geomeans are within 0.03 of it except System.Text.Json (7.34 -> 7.58 serialize, 6.94 -> 7.10
+// deserialize), and 113 of the 120 cells within 9% (the widest: Nerdbank array's instruments serialize, 41.4 -> 33.8). Contract for contract V4 is ahead of Nerdbank on all 24 cells (numbers
+// serialize by 2%, the four-way tie of round 3), and V4 map is ahead of Nerdbank array on 23 (twitter serialize:
+// 300.3 vs 293.9). V4 map reads level with or ahead of V4 array on five cells where the contract carries no
+// weight (apache_builds and numbers serialize, canada, mesh and numbers deserialize: within 3%).
+//
 // Data: sandbox/DisassembleBenchmark/redox-data/*.json (gitignored; fetch-redox-data.ps1 downloads the
 // pinned simdjson-data revision RE:Dox uses), overridable with REDOX_DATA_DIR.
 //

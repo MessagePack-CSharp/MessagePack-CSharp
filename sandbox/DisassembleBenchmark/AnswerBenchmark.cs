@@ -188,6 +188,19 @@ using System.Buffers;
 // graph reproduces the deserialize side (1822 vs 1584 = 1.15x) and shows serialize level with
 // mpcs (1222 vs 1183) — the Nullable-heavy Jil shape is kinder to BCS's Option than to mpcs'
 // per-member NullableFormatter dispatch (see round 7).
+//
+// MEASURED round 11 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm; 2026-12-03, the
+// numbers in ReadMe.v4.md; package versions as in round 10). ns/op, vs V4:
+//   Serialize:   V4 436 | V4 DotNetOptimized 459 | Nerdbank 985 (2.26x) | Google.Protobuf 1058
+//                | BcsSharp 1081 | mpcs 1150 (2.64x) | mpcs source-gen 1373 | Orleans 1446
+//                | protobuf-net 1752 | ShapeShift.MsgPack 1845 | STJ 3037 (6.97x) | STJ source-gen 3390
+//                | ShapeShift.Json 3442 | ShapeShift.Protobuf 5349 | Json.NET 5737
+//   Deserialize: V4 853 | V4 DotNetOptimized 839 | Google.Protobuf 1020 (1.20x) | BcsSharp 1461
+//                | mpcs 1704 (2.00x) | Orleans 1748 | Nerdbank 1840 (2.16x) | protobuf-net 1994
+//                | mpcs source-gen 2043 | ShapeShift.MsgPack 3433 | STJ source-gen 5437 | STJ 5452 (6.39x)
+//                | ShapeShift.Protobuf 6213 | ShapeShift.Json 7867 | Json.NET 10601
+// Every row under 2% standard error. V4 deserialize is 12% under round 10's 970 (serialize level, 431 -> 436);
+// the order of the other rows is round 10's.
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [CategoriesColumn]
 public class AnswerBenchmark

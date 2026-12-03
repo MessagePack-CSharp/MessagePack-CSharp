@@ -74,6 +74,13 @@ using BenchmarkDotNet.Configs;
 // Nerdbank's 39 / 46 KB): the engine is a shared converter graph, not per-type generated
 // code, so there is less to inline. Its own README benchmarks it only against JSON
 // serializers; against msgpack-native libraries it lands mid-pack, 2.9x behind V4 both ways.
+//
+// MEASURED round 5 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm; 2026-12-03, the
+// numbers in ReadMe.v4.md; same packages as round 4). ns/op, vs V4:
+//   Serialize:   V4 507 | RE:Dox 1464 (2.89x) | mpcs 1468 (2.89x) | mpcs source-gen 1528 (3.01x)
+//                | Nerdbank 1571 (3.10x) | ShapeShift map 2383 (4.70x)
+//   Deserialize: V4 1125 | mpcs 2634 (2.34x) | mpcs source-gen 2915 (2.59x) | RE:Dox 3148 (2.80x)
+//                | Nerdbank 3517 (3.13x) | ShapeShift map 6499 (5.78x)
 [GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [CategoriesColumn]
 public class AnswerMapBenchmark
