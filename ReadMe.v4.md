@@ -7,11 +7,7 @@ The extremely fast [MessagePack](https://msgpack.org/) serializer for C#.
 
 ![Serialize and deserialize of the Stack Overflow Answer type, mean time in nanoseconds. MessagePack for C# is the fastest in both directions, and its map form is ahead of every other library in the chart.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark.png)
 
-v4 is a complete redesign. It serializes a large object 2.6x faster than v3 and deserializes it 2.0x faster, and it is ahead of every serializer we benchmark it against, binary or JSON. Performance is important, particularly in applications like games, distributed computing, microservices and data caches, and that is what this library is built for.
-
-The chart is the Stack Overflow `Answer` type, a fairly large object; the full tables, with the other serializers and with whole documents, are in [Performance](#performance).
-
-Speed alone was not the goal. v4 is built on three principles, and each of them holds without configuring anything:
+MessagePack for C# is built on three principles, and each of them holds without configuring anything:
 
 * **Performant by default.** The first column of the chart above is the default settings. The formatters of your types are generated at compile time, so there is nothing to tune, and the same code runs on Native AOT and Unity IL2CPP.
 * **Secure by default.** The default configuration is the one for untrusted data: depth and size are limited, dictionaries resist hash flooding, and no type is created from a name in the data unless you allow it.
@@ -755,11 +751,11 @@ Values as small as a primitive measure the serializer's own setup cost. The meas
 
 ### Whole documents
 
-For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). The documents are of different kinds: long strings, small objects in bulk, dictionaries, arrays of floating-point numbers. Every row holds the same data and reads back its own output. The charts show throughput the way [simdjson](https://github.com/simdjson/simdjson) reports it, in GB of JSON per second: the size of the document as minified JSON, divided by the time a library takes for that document; the tables hold the mean time in μs, and their `geometric mean` row is the geometric mean of the ratio to MessagePack for C# (array) over the twelve documents. On its default settings MessagePack for C# writes these documents at 1.8 to 6.3 GB/s (`instruments`, whose JSON is mostly member names, at 15.7) and reads them at 1.4 to 5.1 GB/s (`numbers`, a bare `double[]`, at 35.7). Concurrent GC is off for these runs: several documents allocate arrays of 85 KB or more on every call, and with a background GC in play those rows swing with the collector's timing rather than with the serializer.
+For larger payloads the subject is the corpus of the [RE:Dox](https://github.com/CAPCOM-TD-OSS/REDox) serializer benchmark: twelve JSON documents from [simdjson-data](https://github.com/simdjson/simdjson-data), bound to the POCO graphs RE:Dox declares for them and serialized and deserialized whole (9 KB to 2.8 MB as MessagePack). The documents are of different kinds: long strings, small objects in bulk, dictionaries, arrays of floating-point numbers. Every row holds the same data and reads back its own output. The charts and the tables are the mean time in μs. The charts draw the five documents between 100 KB and 500 KB as MessagePack, whose times fit one axis; the tables hold all twelve, and their `geometric mean` row is the geometric mean of the ratio to MessagePack for C# (array) over the twelve documents. Concurrent GC is off for these runs: several documents allocate arrays of 85 KB or more on every call, and with a background GC in play those rows swing with the collector's timing rather than with the serializer.
 
 #### Serialize
 
-![The RE:Dox corpus, serialize: the throughput of each library on each of the twelve documents, in GB of JSON per second.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-serialize.png)
+![The RE:Dox corpus, serialize: the mean time of each library on citm_catalog, mesh, random, twitter and update-center, in microseconds; the numbers are in the table below.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-serialize.png)
 
 | Document | **MessagePack for C# (array/default)** | MessagePack for C# (map) | Nerdbank.MessagePack (array) | **Nerdbank.MessagePack (map/default)** | System.Text.Json |
 |---|---:|---:|---:|---:|---:|
@@ -779,7 +775,7 @@ For larger payloads the subject is the corpus of the [RE:Dox](https://github.com
 
 #### Deserialize
 
-![The RE:Dox corpus, deserialize: the throughput of each library on each of the twelve documents, in GB of JSON per second.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-deserialize.png)
+![The RE:Dox corpus, deserialize: the mean time of each library on citm_catalog, mesh, random, twitter and update-center, in microseconds; the numbers are in the table below.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-redox-deserialize.png)
 
 | Document | **MessagePack for C# (array/default)** | MessagePack for C# (map) | Nerdbank.MessagePack (array) | **Nerdbank.MessagePack (map/default)** | System.Text.Json |
 |---|---:|---:|---:|---:|---:|
@@ -803,11 +799,11 @@ Contract for contract, MessagePack for C# is ahead of Nerdbank.MessagePack on ev
 
 ### Next to simdjson
 
-[simdjson](https://github.com/simdjson/simdjson) is the JSON library everyone measures against, in C++. Its README measures `twitter.json` to and from three C++ structs: 6 members of each status and 9 of its user. We ran the same task, with the same three structs in C#, and built simdjson's own benchmark with GCC 16.2 to run it on the same machine. The unit is simdjson's, GB of JSON per second: the JSON those structs serialize to (82 KB) over the time, and the `twitter.json` file (632 KB) over the time.
+[simdjson](https://github.com/simdjson/simdjson) is the JSON library everyone measures against, in C++. Its README measures `twitter.json` to and from three C++ structs: 6 members of each status and 9 of its user. We ran the same task, with the same three structs in C#, and built simdjson's own benchmark with GCC 16.2 to run it on the same machine. simdjson reports GB of JSON per second; on this machine that is 18.9 GB/s for the 82 KB those structs serialize to and 5.9 GB/s for the 632 KB file, which is 4.33 μs and 107.7 μs. The charts and the table compare time, because the libraries here do not write or read the same bytes.
 
-![simdjson's twitter.json benchmark, serialize: MessagePack for C# 27.8 GB/s (array) and 22.0 GB/s (map), simdjson 18.9 GB/s, Nerdbank.MessagePack 9.6 and 6.1 GB/s, System.Text.Json 1.0 GB/s.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-serialize.png)
+![simdjson's twitter.json benchmark, serialize, time in microseconds: MessagePack for C# 2.95 (array) and 3.73 (map), simdjson 4.33, Nerdbank.MessagePack 8.57 and 13.39, System.Text.Json 85.32.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-serialize.png)
 
-![simdjson's twitter.json benchmark, deserialize: MessagePack for C# 16.5 GB/s (array) and 8.3 GB/s (map), Nerdbank.MessagePack 7.7 GB/s (array), simdjson 5.9 GB/s, Nerdbank.MessagePack 2.8 GB/s (map), System.Text.Json 1.4 GB/s.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-deserialize.png)
+![simdjson's twitter.json benchmark, deserialize, time in microseconds: MessagePack for C# 38.3 (array) and 75.7 (map), Nerdbank.MessagePack 82.4 (array), simdjson 107.7, Nerdbank.MessagePack 229.0 (map), System.Text.Json 446.0.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-deserialize.png)
 
 | | Serialize | Deserialize |
 |---|---:|---:|
