@@ -251,6 +251,64 @@ public class GeneratorRobustnessTests
         Assert.Contains(plain.GeneratedTrees, static t => System.IO.Path.GetFileName(t.FilePath) == "SoloFormatter.g.cs");
     }
 
+    // the same for the classes that declare roots, whose generated half has a hint of its own: Client.DTO.Roots next
+    // to Client.Dto.Roots was CS8785 and no generated file at all
+    [Fact]
+    public void RootClassNamesDifferingOnlyInCase_BothGetTheirFactory()
+    {
+        var (diagnostics, output, run) = Generate("""
+            using MessagePack;
+            namespace Client.DTO { [MessagePackSerializable<int[]>] public partial class Roots { } }
+            namespace Client.Dto { [MessagePackSerializable<string[]>] public partial class Roots { } }
+            [MessagePackObject] public class Other { [Key(0)] public int X { get; set; } }
+            """);
+        Assert.DoesNotContain(diagnostics, static d => d.Id == "CS8785");
+        Assert.DoesNotContain(diagnostics, static d => d.Severity == DiagnosticSeverity.Error);
+        AssertCompiles(output);
+        Assert.Equal(2, run.GeneratedTrees.Count(static t => System.IO.Path.GetFileName(t.FilePath).StartsWith("Client_Dto_Roots.SerializableFactory", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains(run.GeneratedTrees, static t => System.IO.Path.GetFileName(t.FilePath) == "OtherFormatter.g.cs"); // the other models keep their formatters
+        // both generated halves are there: each class is a factory now
+        foreach (var name in new[] { "Client.DTO.Roots", "Client.Dto.Roots" })
+        {
+            var root = output.GetTypeByMetadataName(name)!;
+            Assert.Equal("MessagePackFormatterFactory", root.BaseType!.Name);
+        }
+        // an ordinary compilation keeps its plain hint names
+        var (_, _, plain) = Generate("using MessagePack; namespace Client { [MessagePackSerializable<int[]>] public partial class Roots { } }");
+        Assert.Contains(plain.GeneratedTrees, static t => System.IO.Path.GetFileName(t.FilePath) == "Client_Roots.SerializableFactory.g.cs");
+    }
+
+    // and for the hand-written halves, which have a hint per type in generators of their own: a factory's Type-based
+    // overload and a formatter's buffer constraints. Each was CS8785 for its generator, so every factory lost its
+    // bridge and every formatter its constraints (CS0453 / CS0314 on declarations with nothing wrong in them)
+    [Fact]
+    public void HandWrittenFactoryAndFormatterNamesDifferingOnlyInCase_BothGetTheirGeneratedHalf()
+    {
+        const string Body = """
+            {
+                public sealed partial class TextFormatter<TWriteBuffer, TReadBuffer> : IMessagePackFormatter<TWriteBuffer, TReadBuffer, string>
+                {
+                    public void Initialize(MessagePackFormatterResolver resolver) { }
+                    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, string value) { }
+                    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref string value) { }
+                }
+                public sealed partial class TextFactory : MessagePackFormatterFactory
+                {
+                    public override object CreateFormatter<TWriteBuffer, TReadBuffer>(Type type) => type == typeof(string) ? new TextFormatter<TWriteBuffer, TReadBuffer>() : null;
+                }
+            }
+            """;
+        var (diagnostics, output, run) = Generate($"using System; using MessagePack;\nnamespace Lib.IO\n{Body}\nnamespace Lib.Io\n{Body}\n");
+        Assert.DoesNotContain(diagnostics, static d => d.Id == "CS8785");
+        AssertCompiles(output);
+        Assert.Equal(2, run.GeneratedTrees.Count(static t => System.IO.Path.GetFileName(t.FilePath).StartsWith("Lib.IO.TextFactory_0.FactoryBridge", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(2, run.GeneratedTrees.Count(static t => System.IO.Path.GetFileName(t.FilePath).StartsWith("Lib.IO.TextFormatter_2.BufferConstraints", StringComparison.OrdinalIgnoreCase)));
+        // an ordinary compilation keeps its plain hint names
+        var (_, _, plain) = Generate($"using System; using MessagePack;\nnamespace Lib\n{Body}\n");
+        Assert.Contains(plain.GeneratedTrees, static t => System.IO.Path.GetFileName(t.FilePath) == "Lib.TextFactory_0.FactoryBridge.g.cs");
+        Assert.Contains(plain.GeneratedTrees, static t => System.IO.Path.GetFileName(t.FilePath) == "Lib.TextFormatter_2.BufferConstraints.g.cs");
+    }
+
     // an int key had no upper bound: [Key(3000000)] was still generating after a minute at 1.7 GB, and the loop
     // variable wrapped for int.MaxValue. Above 65,535 it is MsgPack008 (the reflection tier refuses the same)
     [Theory]

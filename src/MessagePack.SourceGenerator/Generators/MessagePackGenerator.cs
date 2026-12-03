@@ -71,20 +71,8 @@ public sealed class MessagePackGenerator : IIncrementalGenerator
         var typeModels = results
             .Select(static (r, _) => (r.Object, r.Union))
             .WithTrackingName(TrackingNames.TypeModels);
-        // Hint names are compared without regard to case, type names are not: App.Dto.User and App.DTO.User would add
-        // one hint twice, which fails the whole generator (CS8785, a warning: the build goes on without any generated
-        // file). The names that have such a twin get a hash of their exact spelling appended. Collected once; the
-        // array is empty (and so unchanged) in every ordinary compilation, which keeps the per-type outputs cached.
-        var caseTwins = typeModels
-            .Select(static (pair, _) => HintNameOf(pair.Object, pair.Union))
-            .Collect()
-            .Select(static (names, _) => new EquatableArray<string>([.. names
-                .Where(static n => n is not null)
-                .Distinct(StringComparer.Ordinal)
-                .GroupBy(static n => n!, StringComparer.OrdinalIgnoreCase)
-                .Where(static g => g.Count() > 1)
-                .SelectMany(static g => g)
-                .OrderBy(static n => n, StringComparer.Ordinal)!]));
+        // type names that differ only in case would add one hint twice (see HintNames)
+        var caseTwins = HintNames.CaseTwins(typeModels.Select(static (pair, _) => HintNameOf(pair.Object, pair.Union)));
         context.RegisterSourceOutput(typeModels.Combine(caseTwins).Combine(languageGate), static (spc, pair) =>
         {
             if (pair.Right.Required != 0)
@@ -97,10 +85,7 @@ public sealed class MessagePackGenerator : IIncrementalGenerator
             {
                 return;
             }
-            if (twins.AsArray().Contains(hintName, StringComparer.Ordinal))
-            {
-                hintName += "_" + StableHash(hintName);
-            }
+            hintName = HintNames.Distinguish(hintName, twins);
             if (typeModel.Object is { } model)
             {
                 spc.AddSource($"{hintName}.g.cs", ObjectEmitter.EmitFormatter(model));
@@ -125,7 +110,7 @@ public sealed class MessagePackGenerator : IIncrementalGenerator
             var hints = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // enums whose names differ only in case, as above
             foreach (var model in pair.Left.GroupBy(static m => m.FormatterName, StringComparer.Ordinal).Select(static g => g.First()).OrderBy(static m => m.FormatterName, StringComparer.Ordinal))
             {
-                var hintName = hints.Add(model.FormatterName) ? model.FormatterName : model.FormatterName + "_" + StableHash(model.FormatterName);
+                var hintName = hints.Add(model.FormatterName) ? model.FormatterName : HintNames.WithHash(model.FormatterName);
                 spc.AddSource($"{hintName}.g.cs", ObjectEmitter.EmitEnumNames(model));
             }
         });
@@ -315,9 +300,11 @@ public sealed class MessagePackGenerator : IIncrementalGenerator
                 return;
             }
 
+            var rootHints = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // root classes whose names differ only in case (see HintNames)
             foreach (var serializable in serializables)
             {
-                spc.AddSource($"{serializable.HintName}.g.cs", FactoryEmitter.EmitSerializableFactory(serializable, allModels));
+                var hintName = rootHints.Add(serializable.HintName) ? serializable.HintName : HintNames.WithHash(serializable.HintName);
+                spc.AddSource($"{hintName}.g.cs", FactoryEmitter.EmitSerializableFactory(serializable, allModels));
             }
 
             if (allModels.Length > 0 || attributes.Length > 0 || surrogates.Length > 0)
@@ -383,17 +370,6 @@ public sealed class MessagePackGenerator : IIncrementalGenerator
     // the hint name of a type's formatter file, before any case-twin suffix
     static string? HintNameOf(ObjectModel? model, UnionModel? union) =>
         model is not null ? ObjectEmitter.HintName(model) : union?.FormatterName;
-
-    // FNV-1a over the exact spelling: stable across runs and machines (string.GetHashCode is neither)
-    static string StableHash(string text)
-    {
-        var hash = 2166136261;
-        foreach (var c in text)
-        {
-            hash = unchecked((hash ^ c) * 16777619);
-        }
-        return hash.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
-    }
 
     static bool IsFirstAttributedDeclaration(INamedTypeSymbol symbol, SyntaxNode node, System.Threading.CancellationToken cancellationToken)
     {

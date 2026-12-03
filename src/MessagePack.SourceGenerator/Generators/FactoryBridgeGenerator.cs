@@ -41,9 +41,12 @@ public sealed class FactoryBridgeGenerator : IIncrementalGenerator
             .Where(static model => model is not null);
 
         var belowFloor = LanguageGate.BelowFloor(context, models);
+        // factories whose names differ only in case would add one hint twice (see HintNames)
+        var caseTwins = HintNames.CaseTwins(models.Select(static (model, _) => model!.Diagnostic is null ? model.HintName : null));
 
-        context.RegisterSourceOutput(models.Combine(belowFloor), static (spc, pair) =>
+        context.RegisterSourceOutput(models.Combine(belowFloor).Combine(caseTwins), static (spc, gated) =>
         {
+            var (pair, twins) = gated;
             if (pair.Left!.Diagnostic is { } refused)
             {
                 spc.ReportDiagnostic(refused.ToDiagnostic());
@@ -51,7 +54,7 @@ public sealed class FactoryBridgeGenerator : IIncrementalGenerator
             }
             if (!pair.Right)
             {
-                spc.AddSource(pair.Left!.HintName, EmitBridge(pair.Left!));
+                spc.AddSource(HintNames.Distinguish(pair.Left!.HintName, twins), EmitBridge(pair.Left!));
             }
         });
     }

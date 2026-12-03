@@ -53,9 +53,13 @@ public sealed class BufferConstraintsGenerator : IIncrementalGenerator
 
         var allowsRefStruct = context.CompilationProvider.Select(static (compilation, _) => SupportsAllowsRefStruct(compilation));
         var belowFloor = LanguageGate.BelowFloor(context, models);
+        // formatters whose names differ only in case would add one hint twice (see HintNames). The catch below does not
+        // cover that: each output step has its own collection, and the duplicate is found when the driver joins them
+        var caseTwins = HintNames.CaseTwins(models.Select(static (model, _) => model!.Diagnostic is null ? model.HintName : null));
 
-        context.RegisterSourceOutput(models.Combine(allowsRefStruct).Combine(belowFloor), static (spc, gated) =>
+        context.RegisterSourceOutput(models.Combine(allowsRefStruct).Combine(belowFloor).Combine(caseTwins), static (spc, twinned) =>
         {
+            var (gated, twins) = twinned;
             if (gated.Right)
             {
                 return;
@@ -71,7 +75,7 @@ public sealed class BufferConstraintsGenerator : IIncrementalGenerator
             // turning one editing slip into a screenful of constraint errors, drop just the offending output instead
             try
             {
-                spc.AddSource(pair.Left!.HintName, EmitConstraints(pair.Left!, pair.Right));
+                spc.AddSource(HintNames.Distinguish(pair.Left!.HintName, twins), EmitConstraints(pair.Left!, pair.Right));
             }
             catch (ArgumentException)
             {
