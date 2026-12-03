@@ -15,6 +15,15 @@ public class UngeneratedProbeObject
     public int Value { get; set; }
 }
 
+// a generic [MessagePackObject] type: its closed forms are prepared by the generator of the assembly that declares
+// it and by no other, which the missing-formatter advice has to say
+[MessagePackObject]
+public class GenericProbeObject<T>
+{
+    [Key(0)]
+    public T? Value { get; set; }
+}
+
 // probe target: only ever constructed and discarded by the resolver's fallback-pair probe
 // (never serializes anything, so its empty bodies are exempt from the untouched-buffer rule)
 #pragma warning disable MsgPack114
@@ -117,6 +126,39 @@ public class MissingFormatterMessageTest
         Assert.Contains("SuppressSourceGeneration", caught.Message);
         Assert.Contains("does not register it", caught.Message);
         Assert.DoesNotContain("declare it on a partial factory", caught.Message);
+    }
+
+    [Fact]
+    public void GenericObjectSaysWhichAssemblyHasToDeclareIt()
+    {
+        // the root declaration is the right advice in the assembly that declares the generic type and a dead end in
+        // every other one (MsgPack022): Envelope<OrderLine> with the envelope in a library was sent round in a circle
+        var resolver = new MessagePackFormatterResolver(new NullFactory());
+        var message = CaptureMessage(resolver.GetFormatter<ArrayPoolListWriteBuffer, ReadOnlySpanReadBuffer, GenericProbeObject<Guid>>(), new GenericProbeObject<Guid>());
+        Assert.Contains("[MessagePackSerializable(typeof(GenericProbeObject<Guid>))]", message);
+        Assert.Contains("the assembly that declares it", message);
+        Assert.Contains("MsgPack022", message);
+
+        // a built-in generic over the same type keeps the plain advice: that declaration works anywhere
+        var list = CaptureMessage(resolver.GetFormatter<ArrayPoolListWriteBuffer, ReadOnlySpanReadBuffer, List<GenericProbeObject<Guid>>>(), []);
+        Assert.Contains("declare it on a partial factory", list);
+        Assert.DoesNotContain("MsgPack022", list);
+    }
+
+    static string CaptureMessage<T>(IMessagePackFormatter<ArrayPoolListWriteBuffer, ReadOnlySpanReadBuffer, T> formatter, T value)
+    {
+        var buffer = default(ArrayPoolListWriteBuffer);
+        var state = new SerializeState();
+        try
+        {
+            formatter.Serialize(ref buffer, ref state, value);
+        }
+        catch (InvalidOperationException e)
+        {
+            return e.Message;
+        }
+        Assert.Fail("the formatter was expected to be missing");
+        return "";
     }
 
     [Fact]

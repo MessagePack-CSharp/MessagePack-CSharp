@@ -499,6 +499,11 @@ internal sealed partial class MissingMessagePackFormatter<TWriteBuffer, TReadBuf
             // cannot see (Person[] passed straight to Serialize), so point at the declaration that closes them
             var spelled = TypeNames.CSharp(typeof(T));
             message += " If this type appears only as a serialization root under a source-generated-only chain (DefaultAot / Native AOT), declare it on a partial factory class with [MessagePackSerializable(typeof(" + spelled + "))] (or [MessagePackSerializable<" + spelled + ">] on net9.0 and later) so the source generator registers its formatter.";
+            if (UngeneratedObjectHint.IsGenericObject(typeof(T)))
+            {
+                // the declaration above is a dead end when it is written where the type argument lives
+                message += UngeneratedObjectHint.GenericHint;
+            }
         }
         else if (UngeneratedObjectHint.Applies(typeof(T)))
         {
