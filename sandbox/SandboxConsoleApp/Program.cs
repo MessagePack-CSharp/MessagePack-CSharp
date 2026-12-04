@@ -290,6 +290,16 @@ public class TakoYaki : IUnion
 
 
 
+[MessagePackObject(true)]
+public class MyTakoYaki4
+{
+    public int MyProperty1 { get; set; }
+    public int MyProperty2 { get; set; }
+    public int MyProperty3 { get; set; }
+    public int MyProperty4 { get; set; }
+}
+
+
 
 public closed class HogeHoge
 {
