@@ -7,6 +7,8 @@ The extremely fast [MessagePack](https://msgpack.org/) serializer for C#. Rebuil
 
 ![Serialize and deserialize of the Stack Overflow Answer type, mean time in nanoseconds. MessagePack for C# is the fastest in both directions, and its map form is ahead of every other library in the chart.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark.png)
 
+For the details on performance, see the [Performance](#performance) section.
+
 MessagePack for C# is built on three principles, and each of them holds without configuring anything:
 
 * **Performant by default.** As the chart shows, the default settings are tuned for maximum performance. With a source-generator-first design, the formatters of your types are generated at compile time, and the same formatters run at full speed on Native AOT.
@@ -1526,6 +1528,16 @@ Typeless is not available on Native AOT.
 
 * **Multi-target your library.** A library that declares `[MessagePackObject]` types or formatters and targets only `netstandard2.x` still works in a `net9.0`+ application, but every object graph that contains one of its types takes a slower path (measured at about 5% on serialize and 8% on deserialize). Add a `net9.0` target (`<TargetFrameworks>netstandard2.1;net9.0</TargetFrameworks>`) to avoid it. An application can detect the situation by subscribing to the `CompatibilityFallback` event of the resolver, or turn it into an error by setting `ThrowOnLegacyFormatter = true` on the resolver.
 * **C# 9 is required** where the source generator runs. `net48` and `netstandard2.0` projects default to C# 7.3, so set `<LangVersion>9.0</LangVersion>` or later in a project that declares `[MessagePackObject]` types.
+
+## Use cases
+
+### MagicOnion
+
+[MagicOnion](https://github.com/Cysharp/MagicOnion) is a code-first gRPC framework based on grpc-dotnet and MessagePack. gRPC usually communicates with Protocol Buffers using IDL. But MagicOnion uses MessagePack for C# and does not need IDL. When communicating C# to C#, schemaless (or rather C# classes as schema) is better than using IDL.
+
+### MasterMemory
+
+[MasterMemory](https://github.com/Cysharp/MasterMemory) is a read-only in-memory document database for .NET. By specializing in read-only data held in memory, it answers queries 1,900 times faster than SQLite, with zero allocation. Choosing MessagePack for C# as its storage format is what lets the data be flexible C# types and the database load fast.
 
 ## .NET Foundation
 
