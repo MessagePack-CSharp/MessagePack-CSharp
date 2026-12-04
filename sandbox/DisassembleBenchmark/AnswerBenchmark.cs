@@ -190,7 +190,7 @@ using System.Buffers;
 // per-member NullableFormatter dispatch (see round 7).
 //
 // MEASURED round 11 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm; 2026-12-03, the
-// numbers in ReadMe.v4.md; package versions as in round 10). ns/op, vs V4:
+// numbers in README.md; package versions as in round 10). ns/op, vs V4:
 //   Serialize:   V4 436 | V4 DotNetOptimized 459 | Nerdbank 985 (2.26x) | Google.Protobuf 1058
 //                | BcsSharp 1081 | mpcs 1150 (2.64x) | mpcs source-gen 1373 | Orleans 1446
 //                | protobuf-net 1752 | ShapeShift.MsgPack 1845 | STJ 3037 (6.97x) | STJ source-gen 3390

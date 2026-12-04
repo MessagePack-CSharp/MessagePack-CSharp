@@ -160,7 +160,7 @@ using SimdjsonTwitter;
 // cannot touch moving 2-4% between the same runs). No cost on Answer that this can measure.
 //
 // MEASURED round 4 (2026-12-03, the generator as it is now, 15 iterations, Docker Desktop stopped; THE NUMBERS OF
-// ReadMe.v4.md AND OF THE CHARTS; us/op, columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json):
+// README.md AND OF THE CHARTS; us/op, columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json):
 //   serialize      2.95 |   3.73 |   8.57 |  13.39 |  85.3
 //   deserialize   38.3  |  75.7  |  82.4  | 229.0  | 446.0
 // simdjson itself, NATIVELY on this machine for the same README (master 878a62b = 5.3.0; WinLibs GCC 16.2.0 -O3 with

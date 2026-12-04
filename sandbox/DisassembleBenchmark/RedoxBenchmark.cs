@@ -147,7 +147,7 @@ using RedoxData;
 // of its serialize and belongs in the measurement, so writing into a reused buffer is not an option here.
 //
 // MEASURED round 4 (i7-13700KF, .NET 11.0.0, ShortRun x 10 iterations, --no-disasm --join, concurrent GC off;
-// 2026-12-03, the numbers in ReadMe.v4.md; same packages as round 3; every cell at or under 1.1% standard error
+// 2026-12-03, the numbers in README.md; same packages as round 3; every cell at or under 1.1% standard error
 // except canada deserialize, 1.0-2.1%). µs/op, columns V4 array | V4 map | Nerdbank array | Nerdbank map | System.Text.Json:
 //                  -------------- Serialize --------------   ------------- Deserialize -------------
 //   apache_builds   22.7 |  22.1 |  35.7 |  46.0 | 103.5     68.4 |  72.5 |  81.9 | 108.9 | 138.1

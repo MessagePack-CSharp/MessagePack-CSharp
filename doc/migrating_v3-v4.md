@@ -168,7 +168,7 @@ public sealed partial class PointFormatterFactory : MessagePackFormatterFactory
 
 - Use the buffer only through its `ref` parameter. Never copy it into a local, a field or a closure (analyzer SF002).
 - Formatter code compiled against v3 does not run on v4. Rebuild every library that ships formatters.
-- Details and a longer example: [README, Custom formatters](../README.md#4-custom-formatters).
+- Details and a longer example: [README, Low-Level API](../README.md#low-level-api-imessagepackformatter).
 
 ## 6. MessagePackWriter / MessagePackReader
 
