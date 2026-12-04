@@ -561,21 +561,26 @@ var bin = MessagePackSerializer.Serialize(objects);
 Console.WriteLine(MessagePackSerializer.ConvertToJson(bin));
 ```
 
-The type is not written to the data, so deserializing into `object` behaves as described in [Dynamic (Untyped) Deserialization](#dynamic-untyped-deserialization). Runtime-type dispatch is not available on Native AOT, where an `object` slot accepts the primitive values only.
+The type is not written to the data, so deserializing into `object` behaves as described in [Untyped Deserialization](#untyped-deserialization). Runtime-type dispatch is not available on Native AOT, where an `object` slot accepts the primitive values only.
 
-## Dynamic (Untyped) Deserialization
+## Untyped Deserialization
 
-`MessagePackSerializer.Deserialize<object>` and `Deserialize<dynamic>` convert the data to primitive values according to what the data contains: `bool`, the integer types, `float`, `double`, `DateTime`, `string`, `byte[]`, `object[]` for arrays and `Dictionary<object, object>` for maps. An integer comes back in the width it was written with, so a small `int` is read as `byte`.
+`MessagePackSerializer.Deserialize<object>` converts the data to primitive values according to what the data contains: `bool`, the integer types, `float`, `double`, `DateTime`, `string`, `byte[]`, `object[]` for arrays and `Dictionary<object, object>` for maps. An integer comes back in the width it was written with, so a small `int` is read as `byte`.
+
+The keys of a map are strings in most data, and then `Dictionary<string, object>` is the more convenient target. The keys are read as strings and the values as above:
 
 ```csharp
 // blob is the MessagePack form of {"Name":"foobar","Items":[1,10,100,1000]}
+var map = MessagePackSerializer.Deserialize<Dictionary<string, object>>(blob);
 
-var dynamicModel = MessagePackSerializer.Deserialize<dynamic>(blob);
+Console.WriteLine(map["Name"]); // foobar
 
-// Access the data with the array and dictionary indexers
-Console.WriteLine(dynamicModel["Name"]);     // foobar
-Console.WriteLine(dynamicModel["Items"][2]); // 100
+// an array is an object[]; 100 fits one byte, so it comes back as a byte
+var items = (object[])map["Items"];
+Console.WriteLine(items[2]);    // 100
 ```
+
+A map nested in a value is a `Dictionary<object, object>`. With `DefaultAot`, `Deserialize<object>` works as it is, and `Dictionary<string, object>` is declared as a root with `[MessagePackSerializable<Dictionary<string, object>>]`; see [Native AOT](#native-aot).
 
 ## Native AOT
 
