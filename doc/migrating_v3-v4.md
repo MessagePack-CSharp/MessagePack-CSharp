@@ -34,7 +34,7 @@ Target frameworks: `netstandard2.0`, `netstandard2.1`, `net9.0`, `net10.0`, `net
 | `Microsoft.AspNetCore.SignalR.Protocols.MessagePack` | `MessagePack.SignalR` (`net10.0`). |
 | `MessagePack.UnityShims` | Same name. |
 | `MessagePack.ReactiveProperty`, `MessagePack.Experimental` | No v4 version. |
-| Unity: the v3 UPM package | `MessagePack` from NuGet (NuGetForUnity), plus the UPM package at its new path for the UnityEngine types: `https://github.com/MessagePack-CSharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0`. Unity 2022.3.12f1 or later. |
+| Unity: the v3 UPM package | `MessagePack` from NuGet (NuGetForUnity), plus the UPM package at its new path for the UnityEngine types: `https://github.com/Cysharp/MessagePack-CSharp.git?path=src/MessagePack.Unity#v4.0.0`. Unity 2022.3.12f1 or later. |
 
 New in v4: `MessagePack.Zstandard`.
 

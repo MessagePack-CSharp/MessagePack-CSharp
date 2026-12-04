@@ -21,7 +21,7 @@ Do not rely on strong names as a security boundary or as proof that a package wa
 
 ## Reporting a Vulnerability
 
-Please use [the Security tab](https://github.com/MessagePack-CSharp/MessagePack-CSharp/security) to responsibly report security vulnerabilities.
+Please use [the Security tab](https://github.com/Cysharp/MessagePack-CSharp/security) to responsibly report security vulnerabilities.
 
 Alternatively, email the project's main contributors with any vulnerability you become aware of.
 

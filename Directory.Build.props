@@ -5,7 +5,7 @@
 		<PackageVersion>$(Version)</PackageVersion>
 		<Authors>neuecc</Authors>
 		<Copyright>© Yoshifumi Kawai and contributors. All rights reserved.</Copyright>
-		<PackageProjectUrl>https://github.com/MessagePack-CSharp/MessagePack-CSharp</PackageProjectUrl>
+		<PackageProjectUrl>https://github.com/Cysharp/MessagePack-CSharp</PackageProjectUrl>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>
