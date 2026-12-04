@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <!-- xunit v3+ test projects are self-hosting executables -->
+    <OutputType>Exe</OutputType>
+    <LangVersion>13</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- the compression packages carry their native libraries as RID-specific runtime assets, which a .NET Framework
+         build only copies next to the executable when it names its RID (nothing else on the path must stand in) -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OS)' != 'Windows_NT'">
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MessagePack\MessagePack.csproj" />
+    <!-- the netstandard2.0 assets of the compression packages: .NET Framework is the runtime that loads them, and
+         the one that refuses a strong-named assembly referencing an unsigned one, so the load itself is the test -->
+    <ProjectReference Include="..\..\src\MessagePack.LZ4\MessagePack.LZ4.csproj" />
+    <ProjectReference Include="..\..\src\MessagePack.Zstandard\MessagePack.Zstandard.csproj" />
+    <!-- the generator does not flow transitively through the MessagePack project
+         reference; wire it here so [MessagePackObject] types in this project are
+         source-generated (the reflection tier refuses MessagePackUnknownMembers) -->
+    <ProjectReference Include="..\..\src\MessagePack.SourceGenerator\MessagePack.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MessagePackWriter / MessagePackReader over the Compatible buffers of the netstandard2.0 core (WriteTo(Stream) takes its array path here) -->
+    <Compile Include="..\MessagePack.Tests\MessagePackWriterTests.cs" Link="MessagePackWriterTests.cs" />
+    <Compile Include="..\MessagePack.Tests\MessagePackReaderTests.cs" Link="MessagePackReaderTests.cs" />
+  </ItemGroup>
+
+</Project>

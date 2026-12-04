@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- The one assembly of the trimmed test that is built with the source generator (MessagePack.Tests.Trimmed itself
+	     has none, so its types land on the run-time tiers). Its generic [MessagePackObject] type is closed by the test
+	     over a type this assembly never saw, which is the run-time closing of a generated formatter
+	     (SourceGeneratedFormatterFactory.CloseOpenGeneric). -->
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\src\MessagePack\MessagePack.csproj" />
+		<ProjectReference Include="..\..\src\MessagePack.SourceGenerator\MessagePack.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+	</ItemGroup>
+
+</Project>

@@ -1,13 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?>
 <Project>
 
-  <PropertyGroup>
-    <NonShipping>true</NonShipping>
-    <IsTestProject>true</IsTestProject>
-    <IsPackable>false</IsPackable>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-  </PropertyGroup>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
-  <Import Project="$([MSBuild]::GetPathOfFileAbove($(MSBuildThisFile), $(MSBuildThisFileDirectory)..))" />
+  <!-- xUnit's style analyzers are noise for this repo (user decision); grow the list as
+       new rules start firing. $(NoWarn) accumulation keeps the SDK defaults (1701;1702). -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);xUnit1051;xUnit2013</NoWarn>
+  </PropertyGroup>
 
 </Project>

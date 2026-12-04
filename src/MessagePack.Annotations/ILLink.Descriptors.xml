@@ -1,0 +1,14 @@
+<!-- Embedded in the assembly and read by the trimmer (ILLink, ILC).
+     v3's [Union] is the one legacy attribute with a run-time role: MessagePack's reflection formatters read its Key
+     and SubType by name, and MessagePack cannot reference this assembly to keep them (it would be a cycle). Applying
+     an attribute keeps its constructor, not its getters, so a trimmed application lost both, the attribute no longer
+     read as a union case, and a v3-built hierarchy was written as nil. The getters are kept wherever the attribute
+     itself is. -->
+<linker>
+  <assembly fullname="MessagePack.Annotations">
+    <type fullname="MessagePack.UnionAttribute" required="false">
+      <property signature="System.Int32 Key" />
+      <property signature="System.Type SubType" />
+    </type>
+  </assembly>
+</linker>

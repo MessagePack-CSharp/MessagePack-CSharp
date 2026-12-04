@@ -1,43 +1,35 @@
-<?xml version="1.0" encoding="utf-8"?>
 <Project>
-  <PropertyGroup>
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-    <RepoRootPath>$(MSBuildThisFileDirectory)</RepoRootPath>
-    <BaseIntermediateOutputPath>$(RepoRootPath)obj\$([MSBuild]::MakeRelative($(RepoRootPath), $(MSBuildProjectDirectory)))\</BaseIntermediateOutputPath>
-    <BaseOutputPath Condition=" '$(BaseOutputPath)' == '' ">$(RepoRootPath)bin\$(MSBuildProjectName)\</BaseOutputPath>
-    <PackageOutputPath>$(RepoRootPath)bin\Packages\$(Configuration)\</PackageOutputPath>
-    <AnalysisLevel>latest</AnalysisLevel>
-    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+	<PropertyGroup>
+		<!-- NuGet Packaging: nothing packs unless the project opts in with IsPackable=true (the shipped projects under src/) -->
+		<IsPackable>false</IsPackable>
+		<PackageVersion>$(Version)</PackageVersion>
+		<Authors>neuecc</Authors>
+		<Copyright>© Yoshifumi Kawai and contributors. All rights reserved.</Copyright>
+		<PackageProjectUrl>https://github.com/Cysharp/MessagePack-CSharp</PackageProjectUrl>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PublishRepositoryUrl>true</PublishRepositoryUrl>
+		<PackageTags>MsgPack MessagePack Serialization Formatter Serializer Unity</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<!-- A project that ships its own README.md (the Annotations shim) sets this to false -->
+		<PackRootReadme>true</PackRootReadme>
+	</PropertyGroup>
 
-    <!-- https://github.com/dotnet/msbuild/blob/main/documentation/ProjectReference-Protocol.md#setplatform-negotiation -->
-    <EnableDynamicPlatformResolution>true</EnableDynamicPlatformResolution>
+	<!-- Reproducible release binaries: the SDK enables DeterministicSourcePaths (the PathMap that keeps the runner's
+	     /home/runner/work/... out of the PDBs and the snupkg) only under ContinuousIntegrationBuild -->
+	<PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+		<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+	</PropertyGroup>
 
-    <!-- Opt in till https://github.com/NuGet/Home/issues/9803 makes this the default. -->
-    <!-- Opt back out until an SDK with the fix for https://github.com/NuGet/Home/issues/12177 is generally available. -->
-    <RestoreUseStaticGraphEvaluation>false</RestoreUseStaticGraphEvaluation>
+	<ItemGroup Condition="'$(PackRootReadme)' == 'true'">
+		<None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" />
+	</ItemGroup>
 
-    <!-- Local builds should embed PDBs so we never lose them when a subsequent build occurs. -->
-    <DebugType Condition=" '$(CI)' != 'true' and '$(TF_BUILD)' != 'true' ">embedded</DebugType>
-
-    <PackageProjectUrl>https://github.com/MessagePack-CSharp/MessagePack-CSharp</PackageProjectUrl>
-    <Authors>neuecc,aarnott</Authors>
-    <Copyright>© Yoshifumi Kawai and contributors. All rights reserved.</Copyright>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <EmbedUntrackedSources>true</EmbedUntrackedSources>
-    <IncludeSymbols Condition=" '$(DebugType)' != 'embedded' ">true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-  </PropertyGroup>
-
-  <ItemGroup>
-    <AdditionalFiles Include="$(MSBuildThisFileDirectory)stylecop.json" Link="stylecop.json" />
-  </ItemGroup>
-
-  <ItemDefinitionGroup>
-    <!-- We always want MSBuild properties generated that point at the restored location of each package. -->
-    <PackageReference GeneratePathProperty="true" />
-  </ItemDefinitionGroup>
-
+	<!-- The LICENSE text travels inside every shipped assembly as a manifest resource. Not required by anything; it
+	     keeps the attribution with the binary, and a Unity IL2CPP build lists the resource in its output, which lets
+	     tools such as SteamDB detect the library in shipped games. -->
+	<ItemGroup Condition="'$(IsPackable)' == 'true'">
+		<EmbeddedResource Include="$(MSBuildThisFileDirectory)LICENSE" />
+	</ItemGroup>
 </Project>

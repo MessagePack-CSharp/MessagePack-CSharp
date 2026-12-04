@@ -21,43 +21,113 @@ jobs:
   # for unity. need update package.json from tag
   update-packagejson:
     uses: ./.github/workflows/_update-packagejson.yaml
+    permissions:
+      contents: write
     with:
       file-path: |
-        ./src/MessagePack.UnityClient/Assets/Scripts/MessagePack/package.json
+        ./src/MessagePack.Unity/package.json
       tag: ${{ inputs.tag }}
       dry-run: ${{ inputs.dry-run }}
-      push-tag: true
+      # the tag is not pushed here, before anything has been built or tested: create-release creates it on this
+      # commit once every job in between has passed (and leaves a tag that is already there alone). Pushed here,
+      # a run whose tests failed left the public tag on a commit that never became a release (4.0.0-rc.1: the tag
+      # had to be deleted by hand and created again on the fix)
+      push-tag: false
 
   # for dotnet. Build nuget package
   build-dotnet:
     needs: [update-packagejson]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      # the version reaches the command lines below as a variable, not as text pasted into them
+      VERSION: ${{ needs.update-packagejson.outputs.normalized_tag }}
+      COMMIT: ${{ needs.update-packagejson.outputs.sha }}
     steps:
-      - run: echo ${{ needs.update-packagejson.outputs.sha }}
-      - uses: actions/checkout@v5
+      - run: echo "${COMMIT}"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ needs.update-packagejson.outputs.sha }}
           fetch-depth: 0
       - uses: ./.github/actions/setup-dotnet
-      # The source generator snapshot tests load a project reference rather than the version-stamped analyzer.
-      - run: dotnet test -c Release
-      - run: git clean -fdx
-      # Pack NuGet with the requested release version.
-      - run: dotnet build -c Release -p:Version=${{ needs.update-packagejson.outputs.normalized_tag }}
-      - run: dotnet pack -c Release -p:Version=${{ needs.update-packagejson.outputs.normalized_tag }} -o ./publish
+      # pack nuget. The release builds the solution filter (src, tests, tools), not the sandbox projects
+      - run: dotnet build MessagePack.Release.slnf -c Release -p:Version="${VERSION}"
+      - run: dotnet test MessagePack.Release.slnf -c Release --no-build
+      - run: dotnet pack MessagePack.Release.slnf -c Release -p:Version="${VERSION}" -o ./publish -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg
+      # the packages that are about to be published, restored and run as a consumer (tests/PackageSmoke)
+      - run: dotnet run --project tests/PackageSmoke/App/App.csproj -c Release -p:SmokeVersion="${VERSION}" -p:SmokeFeed="$GITHUB_WORKSPACE/publish"
       - name: upload artifacts
-        uses: actions/upload-artifact@v7 # must sync with actions/download-artifact@v8 in create-release
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1 # must sync with actions/download-artifact@v8 in create-release
         with:
           name: nuget
           path: ./publish/
-          if-no-files-found: 'error' # default 'warn'
+          if-no-files-found: "error" # default 'warn'
           retention-days: 1 # expire in 1 day
 
-  # create release and upload nuget
+  # the netstandard2.0 assets on .NET Framework, from the same commit (Windows only, see dotnet.yml)
+  test-netfx:
+    needs: [update-packagejson]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.update-packagejson.outputs.sha }}
+      - uses: ./.github/actions/setup-dotnet
+      - run: dotnet test tests/MessagePack.Tests.NetFx/MessagePack.Tests.NetFx.csproj -c Release
+
+  # Native AOT publish with IL warnings as errors, and the AOT-compiled tests, from the same commit (see dotnet.yml)
+  publish-aot:
+    needs: [update-packagejson]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.update-packagejson.outputs.sha }}
+      - uses: ./.github/actions/setup-dotnet
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - run: dotnet publish tests/MessagePack.AotCompatibilityTest/MessagePack.AotCompatibilityTest.csproj -c Release -r linux-x64 -p:IlcTreatWarningsAsErrors=true
+      # The plain build first: xunit's MTP props force UseAppHost=true, but under a PublishAot publish the SDK neither
+      # restores the net10.0 host pack nor creates the apphost (ILC makes the executable), so the publish build fails
+      # with MSB3030 unless the host pack version the SDK pins happens to be in the runner's packs folder. The plain
+      # build restores that pack and leaves the apphost in obj, which the publish build then finds.
+      - run: dotnet build tests/MessagePack.Tests.NativeAot/MessagePack.Tests.NativeAot.csproj -c Release -r linux-x64
+      - run: dotnet publish tests/MessagePack.Tests.NativeAot/MessagePack.Tests.NativeAot.csproj -c Release -r linux-x64 -p:IlcTreatWarningsAsErrors=true
+      - run: ./tests/MessagePack.Tests.NativeAot/bin/Release/net10.0/linux-x64/publish/MessagePack.Tests.NativeAot
+
+  # the trimmed, JIT-run tests from the same commit (see dotnet.yml)
+  publish-trimmed:
+    needs: [update-packagejson]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.update-packagejson.outputs.sha }}
+      - uses: ./.github/actions/setup-dotnet
+      - run: dotnet publish tests/MessagePack.Tests.Trimmed/MessagePack.Tests.Trimmed.csproj -c Release -r linux-x64
+      - run: ./tests/MessagePack.Tests.Trimmed/bin/Release/net10.0/linux-x64/publish/MessagePack.Tests.Trimmed
+
+  # create release and upload nuget: only after every check above passed on this commit
   create-release:
-    needs: [update-packagejson, build-dotnet]
+    needs: [update-packagejson, build-dotnet, test-netfx, publish-aot, publish-trimmed]
     uses: ./.github/workflows/_create-release.yaml
+    permissions:
+      contents: write
+      id-token: write
     with:
       commit-id: ${{ needs.update-packagejson.outputs.sha }}
       dry-run: ${{ inputs.dry-run }}
@@ -67,12 +137,15 @@ jobs:
         ./nuget/*.nupkg
         ./nuget/*.snupkg
       tag: ${{ inputs.tag }}
-    secrets: inherit
+    secrets:
+      NUGET_USER: ${{ secrets.NUGET_USER }}
 
   # delete dry-run created git branch
   cleanup:
-    if: ${{ needs.update-packagejson.outputs.is-branch-created == 'true' }}
+    if: ${{ always() && needs.update-packagejson.outputs.is-branch-created == 'true' }}
     needs: [update-packagejson, create-release]
     uses: ./.github/workflows/_clean-packagejson-branch.yaml
+    permissions:
+      contents: write
     with:
       branch: ${{ needs.update-packagejson.outputs.branch-name }}

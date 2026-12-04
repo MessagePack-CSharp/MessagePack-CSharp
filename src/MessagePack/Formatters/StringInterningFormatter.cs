@@ -1,61 +1,54 @@
-﻿// Copyright (c) All contributors. All rights reserved.
-// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+namespace MessagePack.Formatters;
 
-using System;
-using Microsoft.NET.StringTools;
+// MsgPack104 steers formatters to the resolver-configured string formatter; this IS that customization.
+#pragma warning disable MsgPack104
 
-namespace MessagePack.Formatters
+/// <summary>
+/// Reads strings through an intern pool so that repeated payload strings share one instance.
+/// Created by <see cref="StringInterningFormatterFactory"/>, which owns the pool: the pool holds strong references
+/// and grows for every distinct string it ever sees, so use it where the value space is known to be small
+/// (column names, enum-like tags), or clear it through the factory.
+/// </summary>
+public sealed partial class StringInterningFormatter<TWriteBuffer, TReadBuffer> : IMessagePackFormatter<TWriteBuffer, TReadBuffer, string?>
 {
-    /// <summary>
-    /// A <see cref="string" /> formatter that interns strings on deserialization.
-    /// </summary>
-    public sealed class StringInterningFormatter : IMessagePackFormatter<string?>
+    readonly StringInternPool pool;
+
+    internal StringInterningFormatter(StringInternPool pool)
     {
-        /// <inheritdoc/>
-        public string? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
+        this.pool = pool;
+    }
+
+    public void Initialize(MessagePackFormatterResolver resolver)
+    {
+    }
+
+    public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, string? value)
+    {
+        buffer.WriteString(value);
+    }
+
+    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref string? value)
+    {
+        if (buffer.TryReadNil())
         {
-            if (reader.TryReadNil())
-            {
-                return null;
-            }
-
-            MessagePackReader retryReader = reader;
-            if (reader.TryReadStringSpan(out ReadOnlySpan<byte> bytes))
-            {
-                if (bytes.Length < 4096)
-                {
-                    if (bytes.Length == 0)
-                    {
-                        return string.Empty;
-                    }
-
-                    Span<char> chars = stackalloc char[bytes.Length];
-                    int charLength;
-#if SPAN_BUILTIN
-                    charLength = StringEncoding.UTF8.GetChars(bytes, chars);
-#else
-                    unsafe
-                    {
-                        fixed (byte* pBytes = bytes)
-                        fixed (char* pChars = chars)
-                        {
-                            charLength = StringEncoding.UTF8.GetChars(pBytes, bytes.Length, pChars, chars.Length);
-                        }
-                    }
-#endif
-                    return Strings.WeakIntern(chars.Slice(0, charLength));
-                }
-                else
-                {
-                    // Rewind the reader to the start of the string because we're taking the slow path.
-                    reader = retryReader;
-                }
-            }
-
-            return reader.ReadString() is string s ? Strings.WeakIntern(s) : null;
+            value = null;
+            return;
         }
 
-        /// <inheritdoc/>
-        public void Serialize(ref MessagePackWriter writer, string? value, MessagePackSerializerOptions options) => writer.Write(value);
+        var byteCount = buffer.ReadStringHeader();
+        if (byteCount == 0)
+        {
+            value = string.Empty; // already the canonical instance
+            return;
+        }
+        if (!buffer.TryGetSpan(byteCount, out var utf8Value))
+        {
+            throw new MessagePackSerializationException("Truncated MessagePack data reading string.");
+        }
+
+        // The pool is keyed by the UTF-8 bytes themselves, so a hit decodes nothing; a miss decodes once and keeps
+        // its own copy of the bytes, so the (possibly stitched) span may die at the Advance.
+        value = pool.Intern(utf8Value.Slice(0, byteCount));
+        buffer.Advance(byteCount);
     }
 }
