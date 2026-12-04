@@ -64,7 +64,7 @@ public class MyClass
 }
 ```
 
-Call `MessagePackSerializer.Serialize<T>` / `Deserialize<T>`. `ConvertToJson` renders any MessagePack binary as human-readable JSON.
+Call `MessagePackSerializer.Serialize<T>` / `Deserialize<T>` to convert data.
 
 ```csharp
 var mc = new MyClass
@@ -77,13 +77,11 @@ var mc = new MyClass
 // Call Serialize/Deserialize, that's all.
 byte[] bytes = MessagePackSerializer.Serialize(mc);
 MyClass mc2 = MessagePackSerializer.Deserialize<MyClass>(bytes);
-
-// Indexed keys serialize to a MessagePack array, so property names are not in the data.
-// [99,"hoge","huga"]
-Console.WriteLine(MessagePackSerializer.ConvertToJson(bytes));
 ```
 
-By default the `[MessagePackObject]` annotation is required. This can be made optional; see [Object Serialization](#object-serialization).
+MessagePack for C# treats your C# types as the serialization schema, the way a `.proto` file or a JSON Schema is one. That is why `[MessagePackObject]` is required by default, on the type and on every user-defined type reachable from it. It keeps the wire format under strict control and makes the schema resilient to incidental changes to a class during development. A missing annotation is reported by an analyzer at compile time, before anything runs, and a code fix adds it for you.
+
+A key is either an `int`, which serializes the object as a MessagePack array, or a `string`, which serializes it as a map. See [Object Serialization](#object-serialization) for details.
 
 ## Analyzer
 
@@ -171,6 +169,8 @@ public class Sample4
 {
     public int FooBar { get; set; }
 }
+
+// ConvertToJson is for diagnostics: it renders a MessagePack binary as JSON, to see what was written.
 
 // [10,20]
 Console.WriteLine(MessagePackSerializer.ConvertToJson(MessagePackSerializer.Serialize(new Sample1 { Foo = 10, Bar = 20 })));
