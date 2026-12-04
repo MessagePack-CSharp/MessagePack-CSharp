@@ -227,7 +227,7 @@ public partial class PrivateSample
 }
 ```
 
-## Serializing readonly/immutable object members (SerializationConstructor)
+### Serializing readonly/immutable object members (SerializationConstructor)
 
 MessagePack for C# supports immutable objects. For example, this struct can be serialized and deserialized:
 
@@ -312,7 +312,7 @@ public record Person
 * An `init` member that the data does not contain is set to `default`, not to its initializer (`{ get; init; } = 3` reads `0`). Use a `set` accessor where the initializer must survive missing data.
 * A `required` member that the data does not contain throws. The check is controlled by `ValidateRequiredMembers` on the resolver.
 
-## Serialization Callback
+### Serialization Callback
 
 Objects implementing `IMessagePackSerializationCallbackReceiver` receive `OnBeforeSerialize` and `OnAfterDeserialize` calls.
 
@@ -335,7 +335,29 @@ public class SampleCallback : IMessagePackSerializationCallbackReceiver
 }
 ```
 
-## Enums as names
+### Circular references
+
+A type with `AllowCircularReferences = true` writes a repeated reference to the same instance as a back-reference, so a graph with cycles or shared references round-trips as it is.
+
+```csharp
+[MessagePackObject(AllowCircularReferences = true)]
+public class Node
+{
+    [Key(0)] public int Value { get; set; }
+    [Key(1)] public Node? Next { get; set; }
+}
+
+var a = new Node { Value = 1 };
+a.Next = new Node { Value = 2, Next = a }; // a cycle
+
+var bytes = MessagePackSerializer.Serialize(a);
+var back = MessagePackSerializer.Deserialize<Node>(bytes);
+// back.Next.Next == back
+```
+
+This is available for source-generated types only, and the back-reference is a v4-specific format (ext code 97) that other MessagePack implementations do not understand.
+
+### Enums as names
 
 Enums are written as their integer value by default. `EnumAsString = true` writes the enums of a type's members as their names instead, the form other languages usually expect next to a map of member names.
 
@@ -352,14 +374,33 @@ public class Order
 
 The setting reaches enum members and the enums inside a member's arrays, `Nullable<T>`, lists, sets, dictionaries (keys and values) and other built-in collections. `[EnumMember(Value = "...")]` renames a value, and a `[Flags]` combination is written as `"A, B"`. Reading requires a name; an integer throws.
 
+For a single enum type, annotate the enum with `[MessagePackFormatter(typeof(EnumAsStringFormatterFactory<Status>))]`. On a member, the same attribute applies to that member only; the member has to be of the enum type itself, not a collection of it.
+
+```csharp
+// on the enum: every use of Status is written by name, inside collections too
+[MessagePackFormatter(typeof(EnumAsStringFormatterFactory<Status>))]
+public enum Status
+{
+    Created,
+    Shipped,
+}
+
+// or on one member
+[MessagePackObject]
+public class Order
+{
+    [Key(0)]
+    [MessagePackFormatter(typeof(EnumAsStringFormatterFactory<Status>))]
+    public Status Status { get; set; }
+}
+```
+
 To write every enum as its name everywhere, without touching the types, put `GenericEnumAsStringFormatterFactory` first in the chain:
 
 ```csharp
 var options = new MessagePackSerializerOptions(
     MessagePackFormatterFactory.Combine(new GenericEnumAsStringFormatterFactory(), MessagePackFormatterFactory.Default));
 ```
-
-For a single enum type, annotate the enum with `[MessagePackFormatter(typeof(EnumAsStringFormatterFactory<Status>))]`.
 
 ## Union
 
@@ -457,28 +498,6 @@ public closed class Pet
 [UnionTag<string>(1)]
 public union IntOrString(int, string);
 ```
-
-## Circular references
-
-A type with `AllowCircularReferences = true` writes a repeated reference to the same instance as a back-reference, so a graph with cycles or shared references round-trips as it is.
-
-```csharp
-[MessagePackObject(AllowCircularReferences = true)]
-public class Node
-{
-    [Key(0)] public int Value { get; set; }
-    [Key(1)] public Node? Next { get; set; }
-}
-
-var a = new Node { Value = 1 };
-a.Next = new Node { Value = 2, Next = a }; // a cycle
-
-var bytes = MessagePackSerializer.Serialize(a);
-var back = MessagePackSerializer.Deserialize<Node>(bytes);
-// back.Next.Next == back
-```
-
-This is available for source-generated types only, and the back-reference is a v4-specific format (ext code 97) that v3 and other MessagePack implementations do not understand.
 
 ## Unknown members
 
