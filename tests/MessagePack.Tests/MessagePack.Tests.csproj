@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
     <!-- v3 is the byte-compatibility oracle: the REAL MessagePack-CSharp 3.1.8 runtime,
          repacked under the assembly name MessagePackV3 (tools/V3OracleRepack) so it can
          coexist with this repo's MessagePack.dll in one process. Annotations keeps its
