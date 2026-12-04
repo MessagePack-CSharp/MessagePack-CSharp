@@ -13,7 +13,7 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.0" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <!-- property-based generation with automatic shrinking + seed reproduction -->
     <PackageReference Include="CsCheck" Version="4.8.0" />
