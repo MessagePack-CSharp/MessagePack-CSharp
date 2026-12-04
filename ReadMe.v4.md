@@ -1027,7 +1027,7 @@ public sealed partial class ColorFormatter<TWriteBuffer, TReadBuffer> : IMessage
 }
 ```
 
-The read and write methods (`WriteInt32`, `ReadString`, `WriteArrayHeader`, ...) are the same ones described in the [Primitive API](#primitive-api-messagepackwriter-messagepackreader) section.
+The read and write methods (`WriteInt32`, `ReadString`, `WriteArrayHeader`, ...) are the buffer extensions described under [`MessagePackPrimitives`](#messagepackprimitives); the tables of [`MessagePackWriter`](#messagepackwriter) and [`MessagePackReader`](#messagepackreader) list them by name.
 
 **Important**: a formatter must *read or write exactly one data structure*. The example above writes a single integer. To write more than one element, precede them with an array or map header, and read the entire array or map when deserializing:
 
@@ -1107,9 +1107,76 @@ The analyzers check all four.
 
 A formatter is put to use in one of two ways: with [`[MessagePackFormatter]`](#messagepackformatterattribute) on a type or member, or through a [factory](#main-extension-point-messagepackformatterfactory) in the options.
 
-## Primitive API (`MessagePackWriter`, `MessagePackReader`)
+## Primitive API
 
-`MessagePackWriter` and `MessagePackReader` build or take apart a message by hand, outside a formatter: a protocol envelope around serialized values, for example. They read and write the primitive types of the MessagePack specification, and both are available on every target framework, Unity included.
+To build or take apart a message by hand, outside a formatter (a protocol envelope around serialized values, for example), there are two levels. `MessagePackPrimitives` reads and writes single tokens over spans. It is what the serializer itself is built on, and it is the one we recommend. `MessagePackWriter` and `MessagePackReader` are the simpler way: they keep the position and manage the memory for you. Both are available on every target framework, Unity included, and the tokens have the same names at every level: `TryWriteInt32`, `buffer.WriteInt32`, `writer.WriteInt32`.
+
+### `MessagePackPrimitives`
+
+Static methods that write one token to a `Span<byte>` or read one from a `ReadOnlySpan<byte>`. They hold no state and never throw.
+
+```csharp
+Span<byte> destination = stackalloc byte[64];
+var written = 0;
+
+// each call writes one token at the start of the span it is given and reports its size
+MessagePackPrimitives.TryWriteArrayHeader(destination, 2, out var size);
+written += size;
+MessagePackPrimitives.TryWriteString(destination[written..], "Add", out size);
+written += size;
+MessagePackPrimitives.TryWriteInt32(destination[written..], requestId, out size);
+written += size;
+
+// destination[..written] is ["Add",42]
+ReadOnlySpan<byte> source = destination[..written];
+
+if (MessagePackPrimitives.TryReadArrayHeader(source, out var count, out size) != DecodeResult.Success)
+{
+    // not an array, or the data ends inside the header
+}
+source = source[size..];
+
+MessagePackPrimitives.TryReadString(source, out var method, out size);
+source = source[size..];
+MessagePackPrimitives.TryReadInt32(source, out var id, out size);
+```
+
+There are three families:
+
+| Family | Shape | Behaviour |
+| --- | --- | --- |
+| `TryWrite...` | `bool TryWriteInt32(Span<byte> destination, int value, out int bytesWritten)` | Returns `false` and writes nothing when the destination is too small. |
+| `TryRead...` | `DecodeResult TryReadInt32(ReadOnlySpan<byte> source, out int value, out int tokenSize)` | `Success`; `TokenMismatch` when the next token is of another type or does not fit the requested one; `InsufficientBuffer` when the source ends inside the token. |
+| `UnsafeWrite...` | `int UnsafeWriteInt32(ref byte destination, int value)` | No bounds check: the caller guarantees the worst-case size of the token, which the `Max...Length` constants give (`MaxInt32Length` is 5). Returns the number of bytes written. This is what generated formatters call. |
+
+With `InsufficientBuffer`, `tokenSize` is the number of bytes the token needs, so a reader that receives its data in pieces fetches that much and retries. `TryReadToken` reads any token by its structure, without decoding the value, for skipping and scanning.
+
+The same tokens are extension methods on the buffers of [SerializerFoundation](https://github.com/Cysharp/SerializerFoundation), `IWriteBuffer` and `IReadBuffer`: `buffer.WriteInt32(value)`, `buffer.ReadInt32()`. These are the methods a [formatter](#low-level-api-imessagepackformatter) calls. They keep the position, grow the output, and throw `MessagePackSerializationException` on a mismatch or on truncated data. Outside a formatter, create the buffer yourself:
+
+```csharp
+using SerializerFoundation;
+
+var output = new ArrayBufferWriter<byte>();
+
+var buffer = new BufferWriterWriteBuffer(output);
+buffer.WriteArrayHeader(3);
+buffer.WriteString("Add");
+buffer.WriteInt32(requestId);
+MessagePackSerializer.Serialize(ref buffer, arguments, options); // one value through its formatter
+buffer.Flush();
+
+var readBuffer = new ReadOnlySpanReadBuffer(output.WrittenSpan);
+var count = readBuffer.ReadArrayHeader();
+var method = readBuffer.ReadString();
+var id = readBuffer.ReadInt32();
+var args = MessagePackSerializer.Deserialize<ReadOnlySpanReadBuffer, Arguments>(ref readBuffer, options);
+```
+
+These buffers are ref structs and, like the `Serialize` and `Deserialize` overloads that take one, need `net9.0` or later.
+
+### `MessagePackWriter`
+
+The writer collects the message in pooled memory and grows as it goes, so there is no destination to size. Nothing reaches the output before `ToArray` or `WriteTo`, so there is no `Flush`.
 
 ```csharp
 using var writer = new MessagePackWriter();
@@ -1118,19 +1185,9 @@ writer.WriteString("Add");
 writer.WriteInt32(requestId);
 writer.Serialize(arguments, options); // one value through its formatter
 byte[] bytes = writer.ToArray(); // or writer.WriteTo(span) / WriteTo(bufferWriter) / WriteTo(stream)
-
-using var reader = new MessagePackReader(bytes); // ReadOnlyMemory<byte> or ReadOnlySequence<byte>; ReadOnlySpan<byte> on net9.0 and later
-var count = reader.ReadArrayHeader();
-var method = reader.ReadString();
-var id = reader.ReadInt32();
-var args = reader.Deserialize<Arguments>(options);
 ```
 
-Both are ref structs that hold pooled memory. Dispose them, and never copy one.
-
-### `MessagePackWriter`
-
-The writer collects the message in pooled memory. Nothing reaches the output before `ToArray` or `WriteTo`, so there is no `Flush`.
+It is a ref struct that holds pooled memory. Dispose it, and never copy it.
 
 | Method | Description |
 | --- | --- |
@@ -1149,7 +1206,17 @@ The writer collects the message in pooled memory. Nothing reaches the output bef
 
 ### `MessagePackReader`
 
-The reader reads its source in place.
+The reader reads its source in place and keeps the position. Where the primitives return a `DecodeResult`, its methods throw `MessagePackSerializationException`.
+
+```csharp
+using var reader = new MessagePackReader(bytes); // ReadOnlyMemory<byte> or ReadOnlySequence<byte>; ReadOnlySpan<byte> on net9.0 and later
+var count = reader.ReadArrayHeader();
+var method = reader.ReadString();
+var id = reader.ReadInt32();
+var args = reader.Deserialize<Arguments>(options);
+```
+
+Like the writer, it is a ref struct to dispose and never to copy.
 
 | Method | Description |
 | --- | --- |
