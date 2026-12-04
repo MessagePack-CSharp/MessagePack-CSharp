@@ -789,8 +789,6 @@ The two sides are not the same language, so this is how it is measured:
 
 The benchmark is [SimdjsonTwitterBenchmark.cs](sandbox/DisassembleBenchmark/SimdjsonTwitterBenchmark.cs).
 
-We do not tune for one shape of data. MessagePack for C# is meant to be fast for everything you hand it: primitives, small structs, large objects and collections.
-
 ### String interning
 
 The MessagePack format has no way to reuse a string within the data, so the deserializer creates a new `string` for every string it reads, even when it equals one read before.
@@ -855,7 +853,7 @@ The decompressed size of one message is capped at 64 MB by default; each method 
 
 `MessagePack.LZ4` (and `MessagePack.Zstandard` below .NET 11) runs on the native libraries of [NativeCompressions](https://github.com/Cysharp/NativeCompressions), so the platforms of that package apply: Windows, Linux and macOS on x64 / arm64, Android, iOS and Mac Catalyst. There is no x86 (32-bit) library, so a .NET Framework executable must set `<PlatformTarget>x64</PlatformTarget>` or a `RuntimeIdentifier`. For Unity, follow the [NativeCompressions README](https://github.com/Cysharp/NativeCompressions#unity). On .NET 11, Zstandard uses the codec bundled with the runtime.
 
-Compression is very effective when the data holds many objects with string keys, an array of them for example, because the same names repeat. With int keys you cannot expect as much. So rather than relying on compression, we recommend int keys, which keep the names from repeating in the first place.
+Compression is very effective when the data holds many objects with string keys, an array of them for example, because the same names repeat. With int keys you cannot expect as much. So rather than relying on compression, we recommend int keys, which keep the names from repeating in the first place. Compression also costs time, so measure the effect on your own data.
 
 ## Hints to achieve maximum performance
 
@@ -896,10 +894,6 @@ By default `Guid` and `decimal` are written as strings and `DateTime` in the Mes
 `MessagePackSerializer.Serialize` returns a `byte[]` by default, copied from an internal pooled buffer. To avoid the copy, serialize into an `IBufferWriter<byte>`, a `Stream` or a `PipeWriter`.
 
 When deserializing, the `ReadOnlySpan<byte>` and `ReadOnlySequence<byte>` overloads read the data in place. The `Stream` overload first reads the whole message into memory, so prefer the others when you already hold the data.
-
-### Choosing compression
-
-Compression is effective when the data has repetition. Objects with string keys compress well, because the member names repeat; objects with indexed keys compress less, but they are smaller to begin with. Compression also costs time, so measure the effect on your own data.
 
 ## Extensions
 
