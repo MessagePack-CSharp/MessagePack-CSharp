@@ -879,11 +879,21 @@ public class Person
 
 Indexed keys are faster in both directions, because no key names are written or looked up, and the binary is smaller. String keys are a simple replacement for JSON, read well from other languages and are less error-prone to version. For maximum performance, use indexed keys.
 
-### Create the options once
+### Reuse the resolver
 
-`MessagePackSerializerOptions` owns the resolver, and the resolver owns the cache of formatters. Create custom options once and keep them in a `static readonly` field. Options created per call rebuild every formatter they use.
+The formatters are created and cached by the `MessagePackFormatterResolver`, so the resolver is what has to be kept. `MessagePackSerializerOptions` is a light record around it. Deriving options from existing ones, per call if you like, is an intended use: the copies share the resolver and its formatters.
 
-Changing a per-call setting with a `with` expression (`options with { MaxDepth = 100 }`) is cheap, because the copy shares the resolver.
+```csharp
+// this builds a resolver: do it once and keep the result
+static readonly MessagePackSerializerOptions MyOptions = new MessagePackSerializerOptions(
+    MessagePackFormatterFactory.Combine(new ColorFormatterFactory(), MessagePackFormatterFactory.Default));
+
+// these share the resolver of MyOptions, so they cost next to nothing
+var deeper = MyOptions with { MaxDepth = 1000 };
+var fresh = new MessagePackSerializerOptions(MyOptions.Resolver);
+```
+
+What rebuilds every formatter is a new resolver. `new MessagePackSerializerOptions(factory)` and `new MessagePackFormatterResolver(factory)` each create one, so keep those out of the per-call path.
 
 ### Use the .NET-optimized formats
 
