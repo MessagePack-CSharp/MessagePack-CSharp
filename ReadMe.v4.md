@@ -83,6 +83,15 @@ MessagePack for C# treats your C# types as the serialization schema, the way a `
 
 A key is either an `int`, which serializes the object as a MessagePack array, or a `string`, which serializes it as a map. See [Object Serialization](#object-serialization) for details.
 
+By default these calls use `MessagePackSerializerOptions.Default`, the options meant for JIT. They include work that Native AOT cannot run, such as creating the formatter of a `T[]` or a `List<T>` at run time, so building for Native AOT reports a warning. On Native AOT, pass `MessagePackSerializerOptions.DefaultAot` explicitly:
+
+```csharp
+byte[] bytes = MessagePackSerializer.Serialize(mc, MessagePackSerializerOptions.DefaultAot);
+MyClass mc2 = MessagePackSerializer.Deserialize<MyClass>(bytes, MessagePackSerializerOptions.DefaultAot);
+```
+
+This is how MessagePack for C# offers everything on JIT and a safe Native AOT at the same time: what Native AOT cannot run is reported when you build, not when it runs. See [Native AOT](#native-aot) for details.
+
 ## Analyzer
 
 The source generator and its analyzers ship inside the `MessagePack` package and run in every project that references it.
