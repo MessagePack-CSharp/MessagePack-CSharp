@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # avoid shallow clone so nbgv can do its work.
       - uses: ./.github/actions/setup-dotnet
-      # pack runs package validation against 4.0.0-preview.1, which rejects an assembly version below the baseline's
+      # pack runs package validation against the released 4.0.0, which rejects an assembly version below the baseline's
       # 4.0.0.0 (CP0003); without a Version the packages build as 1.0.0
       - run: dotnet build -c Release -t:build,pack -p:Version=4.0.0-ci
       - run: dotnet test -c Release --no-build
