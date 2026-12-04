@@ -791,7 +791,7 @@ The two sides are not the same language, so this is how it is measured:
 
 The benchmark is [SimdjsonTwitterBenchmark.cs](sandbox/DisassembleBenchmark/SimdjsonTwitterBenchmark.cs).
 
-### String interning
+## String interning
 
 The MessagePack format has no way to reuse a string within the data, so the deserializer creates a new `string` for every string it reads, even when it equals one read before.
 
