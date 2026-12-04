@@ -4,9 +4,12 @@
 version: 2
 updates:
 - package-ecosystem: nuget
-  target-branch: develop
+  target-branch: master
   directory: /
   schedule:
     interval: monthly
   ignore:
   - dependency-name: MessagePack
+  # pinned to v3 on purpose: the tests and benchmarks that compare with v3, or load a library built against it
+  - dependency-name: MessagePack.Annotations
+  - dependency-name: MessagePackAnalyzer
