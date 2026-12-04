@@ -9,7 +9,7 @@ The extremely fast [MessagePack](https://msgpack.org/) serializer for C#. Rebuil
 
 MessagePack for C# is built on three principles, and each of them holds without configuring anything:
 
-* **Performant by default.** As the chart shows, the default settings are tuned for maximum performance. With a source-generator-first design, it runs at full speed on Native AOT too, as it is.
+* **Performant by default.** As the chart shows, the default settings are tuned for maximum performance. With a source-generator-first design, the formatters of your types are generated at compile time, and the same formatters run at full speed on Native AOT.
 * **Secure by default.** The default configuration is the one for untrusted data, with no mode to switch on. Strengthened security measures guard against maliciously crafted data.
 * **Version-tolerant by explicit declaration.** Your C# types are the schema. Explicit, declarative annotations are the default, and they are what makes schema evolution safe.
 
