@@ -644,9 +644,11 @@ These protections harden against common attacks. They are not a complete securit
 
 ## Performance
 
+The performance of a serializer depends on the kind of data. MessagePack for C# v4 is tuned carefully so that it performs at the top whatever the input. Serializers are also normally used with their default settings, and the analyzer support applies most strongly to the default. That is why, of the two modes MessagePack has for objects, array and map, MessagePack for C# makes array, the one with the higher performance ceiling, the default.
+
 ### POCO
 
-For a fair benchmark the subject is the Stack Overflow `Answer` type from [Jil](https://github.com/kevin-montrose/jil): a fairly large type with more than 20 members, including nested types. MessagePack has two modes for objects, array and map, and MessagePack for C# defaults to array, the one with the higher performance ceiling. Serializers are normally used with their default settings, and the analyzer support applies most strongly to the default, so for a binary serializer we judge that array should be the default.
+For a fair benchmark the subject is the Stack Overflow `Answer` type from [Jil](https://github.com/kevin-montrose/jil): a fairly large type with more than 20 members, including nested types.
 
 #### Serialize
 
@@ -852,6 +854,8 @@ var obj2 = MessagePackSerializer.Deserialize<MyClass>(bin, Lz4BlockArrayOptions)
 The decompressed size of one message is capped at 64 MB by default; each method has an overload that takes `maxDecompressedSize`.
 
 `MessagePack.LZ4` (and `MessagePack.Zstandard` below .NET 11) runs on the native libraries of [NativeCompressions](https://github.com/Cysharp/NativeCompressions), so the platforms of that package apply: Windows, Linux and macOS on x64 / arm64, Android, iOS and Mac Catalyst. There is no x86 (32-bit) library, so a .NET Framework executable must set `<PlatformTarget>x64</PlatformTarget>` or a `RuntimeIdentifier`. For Unity, follow the [NativeCompressions README](https://github.com/Cysharp/NativeCompressions#unity). On .NET 11, Zstandard uses the codec bundled with the runtime.
+
+Compression is very effective when the data holds many objects with string keys, an array of them for example, because the same names repeat. With int keys you cannot expect as much. So rather than relying on compression, we recommend int keys, which keep the names from repeating in the first place.
 
 ## Hints to achieve maximum performance
 
