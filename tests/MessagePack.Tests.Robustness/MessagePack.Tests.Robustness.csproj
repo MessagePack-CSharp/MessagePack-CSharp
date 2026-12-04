@@ -16,7 +16,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <!-- property-based generation with automatic shrinking + seed reproduction -->
-    <PackageReference Include="CsCheck" Version="4.8.0" />
+    <PackageReference Include="CsCheck" Version="5.0.2" />
   </ItemGroup>
 
   <!-- v3 oracle for the metamorphic layer (MetamorphicTests): the REAL v3.1.8 runtime
