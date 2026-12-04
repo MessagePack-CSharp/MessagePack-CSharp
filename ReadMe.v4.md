@@ -621,9 +621,7 @@ Not available with `DefaultAot`: types without attributes (`WithContractless`), 
 
 ## Security
 
-Deserializing data from an untrusted source can introduce security vulnerabilities in your application. Untrusted data may arrive over the network, or come from storage that has been tampered with. MessagePack for C# does not authenticate data or make it tamper-resistant; authenticate it before deserialization, for example with a [MAC](https://en.wikipedia.org/wiki/Message_authentication_code).
-
-The default configuration is the one meant for untrusted data. There is no separate "untrusted" mode to turn on.
+Deserializing data from an untrusted source can introduce security vulnerabilities in your application. Untrusted data may arrive over the network, or come from storage that has been tampered with. The default configuration is the one meant for untrusted data. Malformed data that cannot be deserialized throws `MessagePackSerializationException`.
 
 | Protection | Default | Where to change it |
 |---|---|---|
