@@ -211,33 +211,9 @@ Console.WriteLine(MessagePackSerializer.ConvertToJson(MessagePackSerializer.Seri
 
 Nullable annotations are part of the contract. In a `#nullable enable` context, a member declared non-nullable (`string Name`) rejects nil when it is read and null when it is written. Declare the member `string?` when null is a valid value. The check is controlled by `ValidateNullableAnnotations` on the [resolver](#main-extension-point-messagepackformatterfactory).
 
-### Without attributes (contractless)
-
-If you want to use MessagePack for C# more like [Json.NET](https://github.com/JamesNK/Newtonsoft.Json), without annotating your types, add the contractless tier to the options. Types without attributes are then written as maps of member names. This also covers anonymous types.
-
-```csharp
-public class ContractlessSample
-{
-    public int MyProperty1 { get; set; }
-    public int MyProperty2 { get; set; }
-}
-
-// Create the options once and keep them in a static field.
-static readonly MessagePackSerializerOptions ContractlessOptions =
-    new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless());
-
-var data = new ContractlessSample { MyProperty1 = 99, MyProperty2 = 9999 };
-var bin = MessagePackSerializer.Serialize(data, ContractlessOptions);
-
-// {"MyProperty1":99,"MyProperty2":9999}
-Console.WriteLine(MessagePackSerializer.ConvertToJson(bin));
-```
-
-The contractless tier uses reflection, so it is not available on Native AOT.
-
 ### Private members
 
-To serialize non-public members, set `AllowPrivate` on the type and declare the type `partial`:
+By default, private members are not serialized. To serialize non-public members, set `AllowPrivate` on the type and declare the type `partial`:
 
 ```csharp
 [MessagePackObject(AllowPrivate = true)]
@@ -250,14 +226,6 @@ public partial class PrivateSample
     public int GetX() => x;
 }
 ```
-
-For types without attributes, use `WithContractless(allowPrivate: true)`.
-
-## DataContract compatibility
-
-You can use `[DataContract]` instead of `[MessagePackObject]`. On such a type, `[DataMember]` replaces `[Key]` and `[IgnoreDataMember]` replaces `[IgnoreMember]`: `[DataMember(Order = int)]` behaves like `[Key(int)]`, `[DataMember(Name = string)]` like `[Key(string)]`, and a bare `[DataMember]` uses the member name.
-
-This keeps shared classes independent of MessagePack for C#. However, `[DataContract]` types are not source generated: they are served through reflection at run time, so they are not available on Native AOT. We recommend the MessagePack for C# annotations when possible.
 
 ## Serializing readonly/immutable object members (SerializationConstructor)
 
@@ -555,21 +523,6 @@ public readonly record struct MoneySurrogate([property: Key(0)] decimal Amount, 
 var bytes = MessagePackSerializer.Serialize(new Money(100m, "JPY"));
 ```
 
-## Dynamic (Untyped) Deserialization
-
-`MessagePackSerializer.Deserialize<object>` and `Deserialize<dynamic>` convert the data to primitive values according to what the data contains: `bool`, the integer types, `float`, `double`, `DateTime`, `string`, `byte[]`, `object[]` for arrays and `Dictionary<object, object>` for maps. An integer comes back in the width it was written with, so a small `int` is read as `byte`.
-
-```csharp
-// Sample data: {"Name":"foobar","Items":[1,10,100,1000]}
-var blob = MessagePackSerializer.Serialize(model, ContractlessOptions);
-
-var dynamicModel = MessagePackSerializer.Deserialize<dynamic>(blob);
-
-// Access the data with the array and dictionary indexers
-Console.WriteLine(dynamicModel["Name"]);     // foobar
-Console.WriteLine(dynamicModel["Items"][2]); // 100
-```
-
 ## Object Type Serialization
 
 A value in an `object`-typed slot is serialized by its runtime type.
@@ -589,62 +542,49 @@ var bin = MessagePackSerializer.Serialize(objects);
 Console.WriteLine(MessagePackSerializer.ConvertToJson(bin));
 ```
 
-The type is not written to the data, so deserializing into `object` behaves as described in [Dynamic (Untyped) Deserialization](#dynamic-untyped-deserialization). To get the original types back, use [Typeless](#typeless).
+The type is not written to the data, so deserializing into `object` behaves as described in [Dynamic (Untyped) Deserialization](#dynamic-untyped-deserialization). Runtime-type dispatch is not available on Native AOT, where an `object` slot accepts the primitive values only.
 
-Runtime-type dispatch is not available on Native AOT, where an `object` slot accepts the primitive values only.
+## Dynamic (Untyped) Deserialization
 
-## Typeless
-
-The typeless mode is similar to `BinaryFormatter`: it embeds the .NET type name in the data, so `object` slots and abstract types round-trip without the caller naming a type.
+`MessagePackSerializer.Deserialize<object>` and `Deserialize<dynamic>` convert the data to primitive values according to what the data contains: `bool`, the integer types, `float`, `double`, `DateTime`, `string`, `byte[]`, `object[]` for arrays and `Dictionary<object, object>` for maps. An integer comes back in the width it was written with, so a small `int` is read as `byte`.
 
 ```csharp
-static readonly MessagePackSerializerOptions TypelessOptions = new MessagePackSerializerOptions(
-    MessagePackFormatterFactory.Default.WithTypeless(TypelessTypeLoader.AllowedTypes(typeof(MyClass))));
+// blob is the MessagePack form of {"Name":"foobar","Items":[1,10,100,1000]}
 
-object mc = new MyClass
-{
-    Age = 10,
-    FirstName = "hoge",
-    LastName = "huga"
-};
+var dynamicModel = MessagePackSerializer.Deserialize<dynamic>(blob);
 
-// The data embeds the assembly-qualified type name.
-var blob = MessagePackSerializer.Serialize(mc, TypelessOptions);
-
-// No type has to be specified: the result is a MyClass.
-var objModel = MessagePackSerializer.Deserialize<object>(blob, TypelessOptions);
+// Access the data with the array and dictionary indexers
+Console.WriteLine(dynamicModel["Name"]);     // foobar
+Console.WriteLine(dynamicModel["Items"][2]); // 100
 ```
 
-The type name is written in the MessagePack `ext` format, type code `100`. The format is the same as v3's `MessagePackSerializer.Typeless`, in both directions. Consider it .NET-specific data that other MessagePack implementations cannot readily read.
+## Native AOT
 
-`TypelessTypeLoader` decides which type names in the data are accepted:
-
-| Loader | Behaviour |
-|---|---|
-| `TypelessTypeLoader.AllowedTypes(params Type[])` | Accepts the listed types only. List every type that can appear in an `object` or abstract slot, including `Guid`, `DateTime`, enums and collection types. |
-| `TypelessTypeLoader.Create(Func<string, Type?>)` | Your own mapping; return `null` to refuse a name. Use this when a type has been renamed. |
-| `TypelessTypeLoader.LoadAnyType()` | v3's behaviour: resolves any name with `Type.GetType`. For fully trusted data only; it is marked `[Obsolete]` so that using it produces a warning. |
+Types marked with `[MessagePackObject]` are serialized by source-generated formatters, so they work on Native AOT as they are. The default chain additionally creates formatters at run time for shapes such as `Person[]` or `List<Person>`, which Native AOT does not allow. Publishing for Native AOT reports a warning where that would happen. To clear the warnings, pass `MessagePackSerializerOptions.DefaultAot`:
 
 ```csharp
-// a type was moved to another namespace: translate the old name, then look it up in the list of allowed types
-var allowed = TypelessTypeLoader.AllowedTypes(typeof(AnotherNamespace.MyClass));
-
-var loader = TypelessTypeLoader.Create(typeName =>
-{
-    if (typeName.StartsWith("SomeNamespace"))
-    {
-        typeName = typeName.Replace("SomeNamespace", "AnotherNamespace");
-    }
-
-    return allowed.LoadType(typeName);
-});
+var person = new Person { Id = 1, Name = "neuecc" };
+byte[] bytes = MessagePackSerializer.Serialize(person, MessagePackSerializerOptions.DefaultAot);
+Person back = MessagePackSerializer.Deserialize<Person>(bytes, MessagePackSerializerOptions.DefaultAot);
 ```
 
-The delegate has the last word on a name. One that passes it on to `Type.GetType` accepts any type the data names, which is what `LoadAnyType` does, so keep that for fully trusted data as well.
+`DefaultAot` serves the `[MessagePackObject]` types and the types of their members. A type that is only ever used as the root of a call, such as `Person[]`, has to be declared so that the generator prepares it:
 
-As in v3, the typeless mode serializes a type that has no `[MessagePackObject]` as a map of its members, private fields and properties included. Data that names an allowed type can therefore set members its public API does not expose. To leave private members out, add `WithContractless()` before `WithTypeless(...)`.
+```csharp
+[MessagePackSerializable<Person[]>]
+public partial class MySerializationRoots { }
+```
 
-Typeless is not available on Native AOT.
+Targets without generic attributes (`netstandard`, Unity) use the `[MessagePackSerializable(typeof(Person[]))]` form.
+
+A generic `[MessagePackObject]` type is prepared by the generator of the assembly that declares it, and by no other. With `Envelope<T>` in a library, `DefaultAot` serves `Envelope<int>` only if the library itself has a member of that type or declares it with `[MessagePackSerializable<Envelope<int>>]`; the same declaration in the application does nothing (warning MsgPack022). When the type argument is a type of the application, which the library cannot name, derive a class in the application and serialize that. It has the same format:
+
+```csharp
+[MessagePackObject]
+public class OrderEnvelope : Envelope<OrderLine> { }
+```
+
+Not available with `DefaultAot`: types without attributes (`WithContractless`), `[DataContract]` types, [Typeless](#typeless), and serializing an `object` slot by its runtime type.
 
 ## Security
 
@@ -1387,33 +1327,94 @@ IL2CPP cannot create generic types at run time, so base the options on `DefaultA
 
 To talk to a Unity client from a .NET server, reference the `MessagePack.UnityShims` NuGet package on the server and apply the same options. It contains shims for `Vector3` and the other UnityEngine types, so both sides serialize each other's data.
 
-## Native AOT
+## v3 compatibility options
 
-Types marked with `[MessagePackObject]` are serialized by source-generated formatters, so they work on Native AOT as they are. The default chain additionally creates formatters at run time for shapes such as `Person[]` or `List<Person>`, which Native AOT does not allow. Publishing for Native AOT reports a warning where that would happen. To clear the warnings, pass `MessagePackSerializerOptions.DefaultAot`:
+These options are not recommended in v4, but they remain available. They work through reflection instead of the source generator, so they are not available on Native AOT.
 
-```csharp
-var person = new Person { Id = 1, Name = "neuecc" };
-byte[] bytes = MessagePackSerializer.Serialize(person, MessagePackSerializerOptions.DefaultAot);
-Person back = MessagePackSerializer.Deserialize<Person>(bytes, MessagePackSerializerOptions.DefaultAot);
-```
+### Without attributes (contractless)
 
-`DefaultAot` serves the `[MessagePackObject]` types and the types of their members. A type that is only ever used as the root of a call, such as `Person[]`, has to be declared so that the generator prepares it:
+To serialize types without annotating them, add `WithContractless` to the options. Types without attributes are then written as maps of member names. This also covers anonymous types.
 
 ```csharp
-[MessagePackSerializable<Person[]>]
-public partial class MySerializationRoots { }
+public class ContractlessSample
+{
+    public int MyProperty1 { get; set; }
+    public int MyProperty2 { get; set; }
+}
+
+// Create the options once and keep them in a static field.
+static readonly MessagePackSerializerOptions ContractlessOptions =
+    new MessagePackSerializerOptions(MessagePackFormatterFactory.Default.WithContractless());
+
+var data = new ContractlessSample { MyProperty1 = 99, MyProperty2 = 9999 };
+var bin = MessagePackSerializer.Serialize(data, ContractlessOptions);
+
+// {"MyProperty1":99,"MyProperty2":9999}
+Console.WriteLine(MessagePackSerializer.ConvertToJson(bin));
 ```
 
-Targets without generic attributes (`netstandard`, Unity) use the `[MessagePackSerializable(typeof(Person[]))]` form.
+To include non-public members, use `WithContractless(allowPrivate: true)`.
 
-A generic `[MessagePackObject]` type is prepared by the generator of the assembly that declares it, and by no other. With `Envelope<T>` in a library, `DefaultAot` serves `Envelope<int>` only if the library itself has a member of that type or declares it with `[MessagePackSerializable<Envelope<int>>]`; the same declaration in the application does nothing (warning MsgPack022). When the type argument is a type of the application, which the library cannot name, derive a class in the application and serialize that. It has the same format:
+The contractless tier uses reflection, so it is not available on Native AOT.
+
+### DataContract compatibility
+
+You can use `[DataContract]` instead of `[MessagePackObject]`. On such a type, `[DataMember]` replaces `[Key]` and `[IgnoreDataMember]` replaces `[IgnoreMember]`: `[DataMember(Order = int)]` behaves like `[Key(int)]`, `[DataMember(Name = string)]` like `[Key(string)]`, and a bare `[DataMember]` uses the member name.
+
+This keeps shared classes independent of MessagePack for C#. However, `[DataContract]` types are not source generated: they are served through reflection at run time, so they are not available on Native AOT. We recommend the MessagePack for C# annotations when possible.
+
+### Typeless
+
+The typeless mode is similar to `BinaryFormatter`: it embeds the .NET type name in the data, so `object` slots and abstract types round-trip without the caller naming a type.
 
 ```csharp
-[MessagePackObject]
-public class OrderEnvelope : Envelope<OrderLine> { }
+static readonly MessagePackSerializerOptions TypelessOptions = new MessagePackSerializerOptions(
+    MessagePackFormatterFactory.Default.WithTypeless(TypelessTypeLoader.AllowedTypes(typeof(MyClass))));
+
+object mc = new MyClass
+{
+    Age = 10,
+    FirstName = "hoge",
+    LastName = "huga"
+};
+
+// The data embeds the assembly-qualified type name.
+var blob = MessagePackSerializer.Serialize(mc, TypelessOptions);
+
+// No type has to be specified: the result is a MyClass.
+var objModel = MessagePackSerializer.Deserialize<object>(blob, TypelessOptions);
 ```
 
-Not available with `DefaultAot`: types without attributes (`WithContractless`), `[DataContract]` types, [Typeless](#typeless), and serializing an `object` slot by its runtime type.
+The type name is written in the MessagePack `ext` format, type code `100`. The format is the same as v3's `MessagePackSerializer.Typeless`, in both directions. Consider it .NET-specific data that other MessagePack implementations cannot readily read.
+
+`TypelessTypeLoader` decides which type names in the data are accepted:
+
+| Loader | Behaviour |
+|---|---|
+| `TypelessTypeLoader.AllowedTypes(params Type[])` | Accepts the listed types only. List every type that can appear in an `object` or abstract slot, including `Guid`, `DateTime`, enums and collection types. |
+| `TypelessTypeLoader.Create(Func<string, Type?>)` | Your own mapping; return `null` to refuse a name. Use this when a type has been renamed. |
+| `TypelessTypeLoader.LoadAnyType()` | v3's behaviour: resolves any name with `Type.GetType`. For fully trusted data only; it is marked `[Obsolete]` so that using it produces a warning. |
+
+```csharp
+// a type was moved to another namespace: translate the old name, then look it up in the list of allowed types
+var allowed = TypelessTypeLoader.AllowedTypes(typeof(AnotherNamespace.MyClass));
+
+var loader = TypelessTypeLoader.Create(typeName =>
+{
+    if (typeName.StartsWith("SomeNamespace"))
+    {
+        typeName = typeName.Replace("SomeNamespace", "AnotherNamespace");
+    }
+
+    return allowed.LoadType(typeName);
+});
+```
+
+The delegate has the last word on a name. One that passes it on to `Type.GetType` accepts any type the data names, which is what `LoadAnyType` does, so keep that for fully trusted data as well.
+
+As in v3, the typeless mode serializes a type that has no `[MessagePackObject]` as a map of its members, private fields and properties included. Data that names an allowed type can therefore set members its public API does not expose. To leave private members out, add `WithContractless()` before `WithTypeless(...)`.
+
+Typeless is not available on Native AOT.
 
 ## For library authors
 
