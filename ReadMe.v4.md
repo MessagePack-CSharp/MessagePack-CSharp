@@ -3,19 +3,15 @@
 [![NuGet](https://img.shields.io/nuget/v/MessagePack.svg)](https://www.nuget.org/packages/messagepack)
 [![Releases](https://img.shields.io/github/release/MessagePack-CSharp/MessagePack-CSharp.svg)](https://github.com/MessagePack-CSharp/MessagePack-CSharp/releases)
 
-The extremely fast [MessagePack](https://msgpack.org/) serializer for C#.
+The extremely fast [MessagePack](https://msgpack.org/) serializer for C#. Rebuilt from scratch, v4 brings performance that leaves the competition behind, state-of-the-art features such as first-class support for C# 15 `union` types and Native AOT, and the security a post-AI era demands, reviewed over and over.
 
 ![Serialize and deserialize of the Stack Overflow Answer type, mean time in nanoseconds. MessagePack for C# is the fastest in both directions, and its map form is ahead of every other library in the chart.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark.png)
 
 MessagePack for C# is built on three principles, and each of them holds without configuring anything:
 
-* **Performant by default.** The first column of the chart above is the default settings. The formatters of your types are generated at compile time, so there is nothing to tune, and the same code runs on Native AOT and Unity IL2CPP.
-* **Secure by default.** The default configuration is the one for untrusted data: depth and size are limited, dictionaries resist hash flooding, and no type is created from a name in the data unless you allow it.
-* **Schema-resilient by default.** Your C# types are the schema. Nullable annotations and `required` members are enforced, and the analyzers report a broken key or a member nothing can serialize as you type, not in production.
-
-I released the first version of this library in 2017 because I wanted the fastest serializer for C#. v4 is the same wish, rebuilt from scratch for today's .NET: C# 15 `union` and `closed` types, the .NET 11 types, Native AOT.
-
-v4 is feature-compatible and wire-compatible with v3. It reads and writes the same bytes, so migrating is a change to your code and never to your data. The [migration guide](doc/migrating_v3-v4.md) walks through it.
+* **Performant by default.** As the chart shows, the default settings are tuned for maximum performance. With a source-generator-first design, it runs at full speed on Native AOT too, as it is.
+* **Secure by default.** The default configuration is the one for untrusted data, with no mode to switch on. Strengthened security measures guard against maliciously crafted data.
+* **Version-tolerant by explicit declaration.** Your C# types are the schema. Explicit, declarative annotations are the default, and they are what makes schema evolution safe.
 
 ## Installation
 
@@ -25,17 +21,15 @@ This library is distributed via NuGet. Target frameworks are `netstandard2.0`, `
 dotnet add package MessagePack
 ```
 
-### NuGet packages
+The `MessagePack` package contains the serializer, the attributes, the source generator and the analyzers. The following packages are optional additions, such as compression:
 
 | Package | What it is |
 |---|---|
-| `MessagePack` | The serializer, the attributes, the source generator and the analyzers. |
-| `MessagePack.LZ4` | LZ4 compression, including the v3-compatible `Lz4Block` / `Lz4BlockArray` formats. |
-| `MessagePack.Zstandard` | Zstandard compression. |
-| `MessagePack.AspNetCoreMvcFormatter` | ASP.NET Core MVC input/output formatters for `application/x-msgpack` (`net10.0`). |
-| `MessagePack.SignalR` | The SignalR `messagepack` hub protocol (`net10.0`). |
-| `MessagePack.UnityShims` | The UnityEngine value types (`Vector3`, `Quaternion`, ...) for servers that talk to Unity clients. |
-| `MessagePack.Annotations` | Migration shim only: forwards the v3 attributes to `MessagePack`. |
+| `MessagePack.LZ4` | LZ4 compression, including the v3-compatible `Lz4Block` / `Lz4BlockArray` formats. See [Compression](#compression). |
+| `MessagePack.Zstandard` | Zstandard compression. See [Compression](#compression). |
+| `MessagePack.AspNetCoreMvcFormatter` | ASP.NET Core MVC input/output formatters for `application/x-msgpack` (`net10.0`). See [ASP.NET Core](#aspnet-core-mvc--signalr). |
+| `MessagePack.SignalR` | The SignalR `messagepack` hub protocol (`net10.0`). See [ASP.NET Core](#aspnet-core-mvc--signalr). |
+| `MessagePack.UnityShims` | The UnityEngine value types (`Vector3`, `Quaternion`, ...) for servers that talk to Unity clients. See [Unity shims](#unity-shims). |
 
 ### Unity
 
@@ -43,7 +37,7 @@ For Unity projects, see the [Unity support](#unity-support) section.
 
 ### Migration notes from prior versions
 
-Migrating from a prior major version? See [these instructions](doc/migration.md). The v3 to v4 guide is [here](doc/migrating_v3-v4.md).
+Migrating from a prior major version? See [these instructions](doc/migration.md). The v3 to v4 guide is [here](doc/migrating_v3-v4.md). The wire format is unchanged: v3 and v4 read each other's data, so migrating changes your code and never your data.
 
 ## Quick Start
 
@@ -801,15 +795,15 @@ Contract for contract, MessagePack for C# is ahead of Nerdbank.MessagePack on ev
 
 [simdjson](https://github.com/simdjson/simdjson) is the JSON library everyone measures against, in C++. Its README measures `twitter.json` to and from three C++ structs: 6 members of each status and 9 of its user. We ran the same task, with the same three structs in C#, and built simdjson's own benchmark with GCC 16.2 to run it on the same machine. simdjson reports GB of JSON per second; on this machine that is 18.9 GB/s for the 82 KB those structs serialize to and 5.9 GB/s for the 632 KB file, which is 4.33 μs and 107.7 μs. The charts and the table compare time, because the libraries here do not write or read the same bytes.
 
-![simdjson's twitter.json benchmark, serialize, time in microseconds: MessagePack for C# 2.95 (array) and 3.73 (map), simdjson 4.33, Nerdbank.MessagePack 8.57 and 13.39, System.Text.Json 85.32.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-serialize.png)
+![simdjson's twitter.json benchmark, serialize, time in microseconds: MessagePack for C# 2.95 (array) and 3.73 (map), simdjson (C++) 4.33, Nerdbank.MessagePack 8.57 and 13.39, System.Text.Json 85.32.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-serialize.png)
 
-![simdjson's twitter.json benchmark, deserialize, time in microseconds: MessagePack for C# 38.3 (array) and 75.7 (map), Nerdbank.MessagePack 82.4 (array), simdjson 107.7, Nerdbank.MessagePack 229.0 (map), System.Text.Json 446.0.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-deserialize.png)
+![simdjson's twitter.json benchmark, deserialize, time in microseconds: MessagePack for C# 38.3 (array) and 75.7 (map), Nerdbank.MessagePack 82.4 (array), simdjson (C++) 107.7, Nerdbank.MessagePack 229.0 (map), System.Text.Json 446.0.](https://raw.githubusercontent.com/MessagePack-CSharp/MessagePack-CSharp/master/doc/MessagePack-benchmark-simdjson-deserialize.png)
 
 | | Serialize | Deserialize |
 |---|---:|---:|
 | **MessagePack for C# (array/default)** | 2.95 μs | 38.3 μs |
 | MessagePack for C# (map) | 3.73 μs | 75.7 μs |
-| simdjson | 4.33 μs | 107.7 μs |
+| simdjson (C++) | 4.33 μs | 107.7 μs |
 | Nerdbank.MessagePack (array) | 8.57 μs | 82.4 μs |
 | **Nerdbank.MessagePack (map/default)** | 13.39 μs | 229.0 μs |
 | System.Text.Json | 85.32 μs | 446.0 μs |
