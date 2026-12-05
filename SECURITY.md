@@ -4,9 +4,9 @@
 
 | Version | Supported | End-of-life date |
 | ------- | --------- | ---------------- |
-| 1.x     | ❌ |
-| 2.x     | ✅ | 2026-12-31 (at least) |
-| 3.x     | ✅ | not yet determined |
+| 1.x     | ❌ | - |
+| 2.x     | ✅ | 2027-06-30 |
+| 3.x     | ✅ | 2027-12-31 |
 | 4.x     | ✅ | not yet determined |
 
 Each supported major version is only serviced for security issues at its tip.
